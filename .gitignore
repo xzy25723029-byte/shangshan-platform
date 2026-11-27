@@ -1,0 +1,21 @@
+node_modules
+dist
+*.local
+.env
+.env.*
+!.env.example
+.DS_Store
+npm-debug.log*
+
+# 本地检查产物（不进仓库）
+qa/dev-server.log
+qa/audit/screenshots/
+outputs/
+.mimosa/
+
+# 本地截图调试产物
+qa/shot-*.png
+
+# Supabase 本地连接缓存（不公开项目关联信息）
+supabase/.temp/
+supabase/.branches/

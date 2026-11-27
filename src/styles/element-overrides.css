@@ -1,0 +1,69 @@
+/* ============================================================
+   Element Plus 主题重写
+   覆盖默认蓝色后台模板感，统一为平台冰蓝青绿令牌
+   ============================================================ */
+:root {
+  --el-color-primary: #0b747e;
+  --el-color-primary-light-3: #2a97a3;
+  --el-color-primary-light-5: #59b6bf;
+  --el-color-primary-light-7: #9bd2d8;
+  --el-color-primary-light-8: #bfe3e6;
+  --el-color-primary-light-9: #e6f3f4;
+  --el-color-primary-dark-2: #0b4f59;
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  --el-text-color-primary: #1c3138;
+  --el-text-color-regular: #4c6067;
+  --el-text-color-secondary: #829398;
+  --el-border-color: #e2e8e7;
+  --el-border-color-light: #e6eceb;
+  --el-border-color-lighter: #edf1f0;
+  --el-fill-color-light: #f3f6f5;
+  --el-bg-color: #ffffff;
+}
+
+.el-dialog {
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.el-drawer {
+  background: linear-gradient(135deg, #fafcfb, #f4f7f6);
+}
+.el-input__wrapper,
+.el-textarea__inner,
+.el-select__wrapper {
+  box-shadow: 0 0 0 1px #dce5e4 inset;
+  border-radius: 7px;
+}
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--teal2) inset;
+}
+.el-button {
+  border-radius: 7px;
+  font-weight: 700;
+}
+.el-button--primary {
+  --el-button-bg-color: var(--teal);
+  --el-button-border-color: var(--teal);
+  --el-button-hover-bg-color: var(--teal2);
+  --el-button-hover-border-color: var(--teal2);
+  --el-button-active-bg-color: var(--deep);
+  --el-button-active-border-color: var(--deep);
+}
+.el-message {
+  border-radius: 8px;
+}
+/* 下拉菜单项：提高点击目标高度 */
+.el-dropdown-menu__item {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  color: var(--head);
+}
+.el-dropdown-menu__item:hover {
+  background: var(--bg-soft);
+  color: var(--teal);
+}
