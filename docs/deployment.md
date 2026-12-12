@@ -2,6 +2,14 @@
 
 [仓库](https://github.com/xzy25723029-byte/shangshan-platform) 的 `main` 对应 [Supabase 项目](https://supabase.com/dashboard/project/laubllxgksvoyugnqxcr/database/migrations) `laubllxgksvoyugnqxcr`。同名仓库的迁移编号可能重叠，不能混用。生产工作流在 [Actions](https://github.com/xzy25723029-byte/shangshan-platform/actions/workflows/release.yml) 运行。
 
+## 当前站点与验收
+
+2026-12-12 已完成[基线登记](https://github.com/xzy25723029-byte/shangshan-platform/actions/runs/48987020607)和[独立预演](https://github.com/xzy25723029-byte/shangshan-platform/actions/runs/48988076960)。远端已有 0001–0007，后续请新增迁移，不要再次执行 baseline。首次[完整发布](https://github.com/xzy25723029-byte/shangshan-platform/actions/runs/48989645910)通过后已开启自动发布。
+
+- 在中国站 EdgeOne Makers 的 `shangshan-platform` 项目概览点“预览”。默认域名的验证链接有效期为 3 小时。需要长期对外使用时绑定自定义域名，再将稳定网址配置为 Supabase Auth 的 Site URL，并核验邮件回跳。不要把临时链接提交到仓库。
+- 在 Actions 中打开最新 main 运行，确认 `production` 的站点检查、迁移检查、匿名权限验证和发布步骤均成功。若只有构建通过而发布步骤显示跳过，请核对 `DEPLOY_ENABLED` 和分支。
+- 轮换凭据时，在 production 环境更新同名 Secret，完成 GitHub 要求的身份验证，核对保存时间，并用手动部署验证新凭据。令牌只保存到环境密钥，日志、工单和前端配置均不要填写令牌。若令牌泄露，先在签发平台作废。
+
 ## 日常改动
 
 1. 只修改页面或逻辑时直接提交 PR。修改数据库时用 `npx supabase migration new add_example` 在 `supabase/migrations` 新增带时间戳的 SQL，同时更新授权策略、测试与前端。已合并的历史文件保留原样。
