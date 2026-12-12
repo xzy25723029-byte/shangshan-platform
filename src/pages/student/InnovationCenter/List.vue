@@ -26,6 +26,7 @@ onMounted(async () => {
       <span>能量流物质流六问初步回答</span>
     </div>
 
+    <p v-if="!projects.length">暂无你负责或参与的课题。</p>
     <div class="pc-grid">
       <article v-for="p in projects" :key="p.id" class="card pc-card">
         <header>

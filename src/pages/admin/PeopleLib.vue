@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { api } from "../../api";
+import { api, useMock } from "../../api";
 
 import {
   UsersThree, VideoCamera, FileText, BookOpen,
@@ -54,23 +54,25 @@ async function bulkImport() {
 
 /* 批量操作：对勾选行执行（演示：标记为已发布） */
 async function bulkAction() {
-  const names = [...selected.value];
-  if (!names.length) {
+  const ids = [...selected.value];
+  if (!ids.length) {
     ElMessage({ message: "请先勾选要操作的行", type: "warning" });
     return;
   }
   try {
-    await ElMessageBox.confirm(`将对勾选的 ${names.length} 行执行「标记为已发布」，是否继续？`, "批量操作", {
+    await ElMessageBox.confirm(`将对勾选的 ${ids.length} 行执行「标记为已发布」，是否继续？`, "批量操作", {
       confirmButtonText: "执行",
       cancelButtonText: "取消",
       type: "info",
     });
+    if (!useMock) await api.publishPersons(ids);
     for (const p of persons.value) {
-      if (names.includes(p.name)) p.status = "已发布";
+      if (ids.includes(p.id || p.name)) p.status = "已发布";
     }
-    ElMessage({ message: `已对 ${names.length} 行执行批量操作（演示）`, type: "success" });
-  } catch {
-    /* 用户取消 */
+    selected.value.clear();
+    ElMessage.success(`已发布 ${ids.length} 条人物记录`);
+  } catch (error) {
+    if (error instanceof Error) ElMessage.error(error.message);
   }
 }
 
@@ -106,19 +108,24 @@ async function createPerson() {
     ElMessage({ message: "姓名与人物简介（Markdown）为必填", type: "warning" });
     return;
   }
-  await api.savePerson({
-    ...form.value,
-    avatar: `avatar-${(persons.value.length % 8) + 1}.png`,
-    videos: 0,
-    cases: 0,
-    papers: 0,
-    status: "审核中",
-  });
+  try {
+    await api.savePerson({
+      ...form.value,
+      avatar: `avatar-${(persons.value.length % 8) + 1}.png`,
+      videos: 0,
+      cases: 0,
+      papers: 0,
+      status: "审核中",
+    });
+  } catch (error) {
+    ElMessage.error(error.message);
+    return;
+  }
   persons.value = await api.getPersons();
   drawer.value = false;
   step.value = 1;
   form.value = { name: "", category: "本学科先辈", subject: "环境科学与工程", unit: "", title: "", bio: "", markdown: "" };
-  ElMessage({ message: "人物已保存（演示环境）", type: "success" });
+  ElMessage.success(useMock ? "人物已保存（演示环境）" : "人物已保存，等待发布");
 }
 </script>
 
@@ -129,7 +136,7 @@ async function createPerson() {
       <p>统一管理平台内容资源，保障资源质量与合规</p>
     </div>
 
-    <div class="admin-stats">
+    <div v-if="useMock" class="admin-stats">
       <div v-for="(v, key) in stats" :key="key" class="card">
         <div>
           <span>{{ { people: "人物库", videos: "视频资源", cases: "范例库", papers: "复现论文池" }[key] }}</span>
@@ -155,9 +162,9 @@ async function createPerson() {
         </div>
         <div class="table-actions">
           <button class="btn" @click="drawer = true"><Plus :size="15" />新增人物</button>
-          <button class="btn ghost" @click="bulkImport"><DownloadSimple :size="15" />批量导入</button>
+          <button v-if="useMock" class="btn ghost" @click="bulkImport"><DownloadSimple :size="15" />批量导入</button>
           <button class="btn ghost" @click="bulkAction"><ListBullets :size="15" />批量操作</button>
-          <button class="btn ghost" @click="bulkCheckLinks"><LinkSimple :size="15" />批量检测链接</button>
+          <button v-if="useMock" class="btn ghost" @click="bulkCheckLinks"><LinkSimple :size="15" />批量检测链接</button>
         </div>
         <table>
           <thead>
@@ -166,8 +173,8 @@ async function createPerson() {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="p in persons" :key="p.name">
-              <td><input type="checkbox" :checked="selected.has(p.name)" @change="toggleSelect(p.name)" /></td>
+            <tr v-for="p in persons" :key="p.id || p.name">
+              <td><input type="checkbox" :checked="selected.has(p.id || p.name)" @change="toggleSelect(p.id || p.name)" /></td>
               <td>
                 <div class="person-cell">
                   <img :src="`/assets/${p.avatar}`" :alt="p.name" />
@@ -183,7 +190,7 @@ async function createPerson() {
             </tr>
           </tbody>
         </table>
-        <div class="pagination">
+        <div v-if="useMock" class="pagination">
           <span>共 1,246 条</span>
           <button @click="goPage(currentPage - 1)" :disabled="currentPage <= 1">‹</button>
           <button v-for="p in pageNumbers" :key="p" :class="{ current: p === currentPage }" @click="goPage(p)">{{ p }}</button>

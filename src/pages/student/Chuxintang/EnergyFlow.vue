@@ -1,5 +1,7 @@
 <script setup>
-import { reactive } from "vue";
+import { onMounted, reactive, ref } from "vue";
+import { ElMessage } from "element-plus";
+import { api, useMock } from "../../../api";
 import { energyFlow } from "../../../data/chuxintang";
 import SectionTitle from "../../../components/common/SectionTitle.vue";
 import EnergyFlowSim from "../../../components/module/EnergyFlowSim.vue";
@@ -12,9 +14,28 @@ import { Eye } from "@/icons";
 const answers = reactive(energyFlow.cases.map(() => ({ text: "", submitted: false })));
 const revealed = reactive(energyFlow.cases.map(() => false));
 
-function submitAnswer(i) {
+const ready = ref(useMock);
+onMounted(async () => {
+  if (useMock) return;
+  try {
+    for (const row of await api.getEnergyAnswers()) {
+      const i = energyFlow.cases.findIndex((c) => c.id === row.case_key);
+      if (i >= 0) answers[i] = { text: row.answer, submitted: true };
+    }
+    ready.value = true;
+  } catch (error) {
+    ElMessage.error(error.message);
+  }
+});
+
+async function submitAnswer(i) {
   if (!answers[i].text.trim()) return;
-  answers[i].submitted = true;
+  try {
+    if (!useMock) await api.saveEnergyAnswer(energyFlow.cases[i].id, answers[i].text.trim());
+    answers[i].submitted = true;
+  } catch (error) {
+    ElMessage.error(error.message);
+  }
 }
 
 function reveal(i) {
@@ -60,8 +81,8 @@ function reveal(i) {
           <template v-if="!answers[i].submitted">
             <label class="ef-answer">
               <span>你的判断：这两条路之间，你会怎么选？理由是什么？</span>
-              <textarea v-model="answers[i].text" placeholder="写下你自己的判断，不用管对不对——先作答。" />
-              <button class="btn" :disabled="!answers[i].text.trim()" @click="submitAnswer(i)">提交我的判断</button>
+              <textarea v-model="answers[i].text" :disabled="!ready" placeholder="写下你自己的判断，不用管对不对——先作答。" />
+              <button class="btn" :disabled="!ready || !answers[i].text.trim()" @click="submitAnswer(i)">提交我的判断</button>
             </label>
           </template>
           <template v-else>

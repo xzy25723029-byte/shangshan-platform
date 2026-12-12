@@ -11,19 +11,27 @@ import { ArrowRight, FileText } from "@/icons";
 
 const g = ref(null);
 const directions = ref([]);
+const loaded = ref(false);
 
 onMounted(async () => {
   [g.value, directions.value] = await Promise.all([api.getGraduation(), api.getLayer3Directions()]);
+  loaded.value = true;
 });
 
 async function linkDeliverable(d) {
   if (!g.value) return;
-  g.value = await api.linkDeliverable(d.id);
+  try {
+    g.value = await api.linkDeliverable(d.id);
+  } catch (error) {
+    ElMessage.error(error.message);
+    return;
+  }
   ElMessage({ message: `已关联为第3层交付物（方向 ${d.id} · ${d.name}），不重复提交、不重复验收`, type: "success" });
 }
 </script>
 
 <template>
+  <p v-if="loaded && !g" class="card">尚未建立毕业设计，请联系导师或平台管理员建档。</p>
   <div v-if="g" class="gd-page">
     <div class="page-banner">
       <div>

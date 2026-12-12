@@ -36,14 +36,21 @@ serve(async (req) => {
       });
     }
 
-    const { fileName, mimeType, folder = "uploads" } = await req.json();
+    const { data: approved } = await supabase.from("profiles").select("id")
+      .eq("id", user.id).eq("status", "approved").maybeSingle();
+    if (!approved) {
+      return new Response(JSON.stringify({ error: "账号尚未获准使用" }), {
+        status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const { fileName, mimeType } = await req.json();
     const safeName = fileName.replace(/[^\w.\-\u4e00-\u9fa5]/g, "_");
-    const objectPath = `${folder}/${user.id}/${Date.now()}_${safeName}`;
+    const objectPath = `uploads/${user.id}/${crypto.randomUUID()}_${safeName}`;
 
     // Supabase Storage 预签名上传（腾讯云 COS 接入时替换为 COS 预签名）
     const { data, error } = await supabase.storage
       .from("shangshan-files")
-      .createSignedUploadUrl(objectPath, { contentType: mimeType || "application/octet-stream" });
+      .createSignedUploadUrl(objectPath);
 
     if (error) {
       return new Response(JSON.stringify({ error: error.message }), {
@@ -69,8 +76,8 @@ serve(async (req) => {
       JSON.stringify({ signedUrl: data.signedUrl, token: data.token, path: objectPath }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
-  } catch (e) {
-    return new Response(JSON.stringify({ error: String(e.message || e) }), {
+  } catch {
+    return new Response(JSON.stringify({ error: "无法创建上传链接" }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

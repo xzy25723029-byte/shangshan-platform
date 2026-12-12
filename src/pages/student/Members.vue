@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted } from "vue";
 import { ElMessage } from "element-plus";
-import { api } from "../../api";
+import { api, useMock } from "../../api";
 
 import SkillTag from "../../components/common/SkillTag.vue";
 import { Handshake } from "@/icons";
@@ -44,7 +44,8 @@ function sendAsk() {
       </div>
     </div>
 
-    <div class="card members-note">
+    <p v-if="!useMock">仅显示你参与的课题成员和指导导师。</p>
+    <div v-if="useMock" class="card members-note">
       <Handshake :size="18" />
       <p>
         技能标签只来自三种来源：系统授予、导师认证、同伴致谢累积。
@@ -53,18 +54,18 @@ function sendAsk() {
     </div>
 
     <div class="members-grid">
-      <article v-for="m in members" :key="m.name" class="card member-card">
+      <article v-for="m in members" :key="m.id || m.name" class="card member-card">
         <header>
           <img :src="`/assets/${m.avatar}`" :alt="m.name" />
           <div>
             <h3>{{ m.name }}</h3>
-            <span>{{ m.grade }} · {{ m.direction }}</span>
+            <span>{{ m.grade }}{{ m.direction ? " · " + m.direction : "" }}</span>
           </div>
         </header>
         <div class="member-tags">
           <SkillTag v-for="t in m.tags" :key="t.label" :label="t.label" :source="t.source" />
         </div>
-        <button class="btn ghost member-ask" @click="openAsk(m)">求带 TA 聊聊</button>
+        <button v-if="useMock" class="btn ghost member-ask" @click="openAsk(m)">求带 TA 聊聊</button>
       </article>
     </div>
 

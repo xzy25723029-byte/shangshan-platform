@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted } from "vue";
 import { ElMessage } from "element-plus";
-import { api } from "../../api";
+import { api, useMock } from "../../api";
 import SectionTitle from "../../components/common/SectionTitle.vue";
 
 /* 技能包授权（导师端）
@@ -10,15 +10,16 @@ import SectionTitle from "../../components/common/SectionTitle.vue";
 
 const packs = ref([]);
 const grants = ref([]);
-const students = ref([
+const students = ref(useMock ? [
   { name: "张雨桐", project: "微塑料迁移机制研究" },
   { name: "陈昊然", project: "溶解氧在线监测" },
   { name: "李思涵", project: "膜通量衰减规律" },
   { name: "王子墨", project: "湿地植物筛选" },
-]);
+] : []);
 const form = ref({ student: "", packId: "", note: "" });
 
 onMounted(async () => {
+  if (!useMock) students.value = await api.getMentees();
   packs.value = await api.getSkillPacks();
   grants.value = await api.getSkillGrants();
 });
@@ -28,7 +29,12 @@ async function grant() {
     ElMessage({ message: "请选择学生与技能包", type: "warning" });
     return;
   }
-  await api.grantSkillPack(form.value);
+  try {
+    await api.grantSkillPack(form.value);
+  } catch (error) {
+    ElMessage.error(error.message);
+    return;
+  }
   grants.value = await api.getSkillGrants();
   form.value = { student: "", packId: "", note: "" };
   ElMessage({ message: "已授权。技能包仅用于检查和对照，不得用于生成。", type: "success" });
@@ -63,7 +69,7 @@ async function grant() {
             <label>学生
               <select v-model="form.student">
                 <option value="">请选择学生</option>
-                <option v-for="s in students" :key="s.name" :value="s.name">{{ s.name }}（{{ s.project }}）</option>
+                <option v-for="s in students" :key="s.id || s.name" :value="s.id || s.name">{{ s.name }}（{{ s.project }}）</option>
               </select>
             </label>
             <label>技能包

@@ -36,17 +36,18 @@ function pick(i) {
       它不用于任何评价、筛选、准入或排名；只用于帮助你更好地理解学生当下的状态，调整指导方式。
     </p>
 
-    <div class="cv-layout" v-if="selected">
+    <p v-if="!selected">暂无所指导学生的认知侧写</p>
+    <div class="cv-layout" v-else>
       <div class="cv-list card">
         <button
           v-for="(p, i) in profiles"
-          :key="p.student"
+          :key="p.id || p.student"
           class="cv-item"
-          :class="{ selected: selected.student === p.student }"
+          :class="{ selected: selected === p }"
           @click="pick(i)"
         >
           <img :src="`/assets/${p.avatar}`" :alt="p.student" />
-          <span><b>{{ p.student }}</b><small>最近更新 · 2026-07-28</small></span>
+          <span><b>{{ p.student }}</b><small v-if="p.updatedAt">最近更新 · {{ p.updatedAt }}</small></span>
         </button>
       </div>
 

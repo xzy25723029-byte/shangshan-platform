@@ -1,0 +1,107 @@
+name: Verify and release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 'plan 只读预演 / baseline 仅登记已核验的 0001–0007 / deploy 生产发布'
+        type: choice
+        required: true
+        default: plan
+        options: [plan, baseline, deploy]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Block changes to previously merged migrations
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE" != 0000000000000000000000000000000000000000 ]]; then
+            git diff --exit-code --no-renames --diff-filter=DMT "$BASE" HEAD -- supabase/migrations
+          fi
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run lint -- --quiet
+      - run: npm run verify
+      - run: npm run db:check
+      - run: npm run build
+      - run: npm run deploy:check
+
+  production:
+    needs: verify
+    if: github.repository == 'xzy25723029-byte/shangshan-platform' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: shangshan-production
+      cancel-in-progress: false
+    env:
+      VITE_USE_MOCK: 'false'
+      VITE_SUPABASE_URL: https://laubllxgksvoyugnqxcr.supabase.co
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+      EDGEONE_PROJECT_ID: ${{ vars.EDGEONE_PROJECT_ID }}
+      EDGEONE_PROJECT_NAME: ${{ vars.EDGEONE_PROJECT_NAME }}
+      PUBLISH: ${{ inputs.operation == 'deploy' || (github.event_name == 'push' && vars.DEPLOY_ENABLED == 'true') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify public configuration before building
+        run: npm run db:ping -- --auth-only
+      - run: npm run build
+      - name: Check existing EdgeOne site before database writes
+        if: env.PUBLISH == 'true'
+        env:
+          EDGEONE_API_TOKEN: ${{ secrets.EDGEONE_API_TOKEN }}
+        run: node scripts/deploy-edgeone.mjs check
+      - name: Reject stale releases
+        run: test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+      - name: Check Supabase target and migrations
+        if: github.event_name == 'workflow_dispatch' || env.PUBLISH == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          npm run db:link
+          if [[ "$OPERATION" == baseline ]]; then
+            node scripts/deploy-database.mjs baseline
+          elif [[ "$PUBLISH" == true ]]; then
+            node scripts/deploy-database.mjs apply
+          else
+            npm run db:plan
+          fi
+      - name: Verify production access rules
+        if: env.PUBLISH == 'true' || inputs.operation == 'baseline'
+        run: npm run db:ping
+      - name: Publish verified build and wait for EdgeOne
+        if: env.PUBLISH == 'true'
+        env:
+          EDGEONE_API_TOKEN: ${{ secrets.EDGEONE_API_TOKEN }}
+        run: node scripts/deploy-edgeone.mjs publish
+      - name: Automatic release is disabled
+        if: github.event_name == 'push' && env.PUBLISH != 'true'
+        run: echo '::notice::生产发布尚未启用。本次仅检查构建和 Auth，未改动数据库或网站。'

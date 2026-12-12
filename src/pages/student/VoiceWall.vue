@@ -56,7 +56,7 @@ function relateTopic(v) {
         <p>{{ v.text }}</p>
         <span class="pill">{{ v.tag }}</span>
         <footer>
-          <Clock :size="13" />调研时间：{{ v.date }}
+          <Clock :size="13" />记录时间：{{ v.date }}
           <button @click="relateTopic(v)">关联课题 <CaretRight :size="13" /></button>
         </footer>
       </article>

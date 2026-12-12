@@ -24,10 +24,16 @@ async function submit() {
     return;
   }
   submitting.value = true;
-  await api.submitThoughtNote({ title: title.value.trim(), content: content.value.trim() });
+  try {
+    await api.submitThoughtNote({ title: title.value.trim(), content: content.value.trim() });
+  } catch (error) {
+    ElMessage.error(error.message);
+    return;
+  } finally {
+    submitting.value = false;
+  }
   title.value = "";
   content.value = "";
-  submitting.value = false;
   ElMessage({ message: "已提交，等待导师批阅", type: "success" });
   load();
 }

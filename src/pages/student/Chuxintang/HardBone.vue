@@ -25,7 +25,12 @@ async function add() {
     ElMessage({ message: "写清楚你卡在哪、做了什么尝试", type: "warning" });
     return;
   }
-  await api.addHardBoneRecord({ outcome: outcome.value, content: content.value.trim() });
+  try {
+    await api.addHardBoneRecord({ outcome: outcome.value, content: content.value.trim() });
+  } catch (error) {
+    ElMessage.error(error.message);
+    return;
+  }
   content.value = "";
   showForm.value = false;
   load();
