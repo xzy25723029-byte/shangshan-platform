@@ -1,10 +1,10 @@
 <script setup>
-import { ref } from "vue";
+import { onUnmounted, ref } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useAuthStore } from "../../stores/auth";
 import { demoAccounts } from "../../api/mock";
-import { useMock } from "../../api";
-import { SignIn, Flask, Phone } from "@/icons";
+import { api, useMock } from "../../api";
+import { SignIn, Flask, Phone, GraduationCap, ChalkboardTeacher } from "@/icons";
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -17,25 +17,28 @@ const username = ref("limingyuan");
 const password = ref("");
 const submitting = ref(false);
 
-/* 正式模式：邮箱 + 密码 + 邀请码 */
+/* 注册类型是审核申请，实际权限由数据库中的已审核档案决定。 */
 const email = ref("");
 const emailPassword = ref("");
 const realName = ref("");
-const invite = ref("");
-const confirmationSent = ref(false);
+const accountType = ref("student");
+const confirmationEmail = ref("");
+const resendWait = ref(0);
+let timer;
+onUnmounted(() => clearInterval(timer));
 const testTab = ref("demo"); // demo | form（测试模式子标签）
 const formalTab = ref("register"); // register | login（正式模式子标签）
 
 const roleLabel = { student: "学生", mentor: "导师", admin: "内容管理员", super_admin: "平台管理员" };
 
 async function goHome() {
-  // 正式学员待审核：先到等待审核页
+  // 待审核的师生暂不进入业务页面。
   if (auth.isPending()) {
     router.push("/student/pending");
     return;
   }
   const target = route.query.redirect;
-  if (target && target.startsWith("/") && !target.startsWith("//")) {
+  if (typeof target === "string" && target.startsWith("/") && !target.startsWith("//")) {
     router.push(target);
   } else {
     router.push(auth.homePath());
@@ -60,20 +63,50 @@ async function login() {
   }
 }
 
-/* 正式模式注册 / 登录（邮箱 + 邀请码，内部使用） */
-async function formalSubmit() {
+function selectTab(tab) {
+  if (submitting.value || tab === formalTab.value) return;
+  formalTab.value = tab;
+  emailPassword.value = "";
+  confirmationEmail.value = "";
+  auth.error = "";
+}
+
+function cooldown() {
+  clearInterval(timer);
+  resendWait.value = 60;
+  timer = setInterval(() => {
+    if (--resendWait.value <= 0) clearInterval(timer);
+  }, 1000);
+}
+
+async function resend() {
+  if (submitting.value || resendWait.value || !confirmationEmail.value || useMock) return;
   submitting.value = true;
-  confirmationSent.value = false;
+  auth.error = "";
+  try {
+    await api.resendConfirmation(confirmationEmail.value);
+    cooldown();
+  } catch (error) {
+    auth.error = error.message;
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function formalSubmit() {
+  if (submitting.value) return;
+  submitting.value = true;
   try {
     if (formalTab.value === "register") {
       await auth.registerEmail({
         email: email.value,
         password: emailPassword.value,
         name: realName.value,
-        invite: invite.value,
+        accountType: accountType.value,
       });
       if (!auth.user) {
-        confirmationSent.value = true;
+        confirmationEmail.value = email.value.trim();
+        cooldown();
         formalTab.value = "login";
         emailPassword.value = "";
         return;
@@ -82,8 +115,8 @@ async function formalSubmit() {
       await auth.loginEmail({ email: email.value, password: emailPassword.value });
     }
     goHome();
-  } catch {
-    // 错误信息在 auth.error
+  } catch (error) {
+    if (error.code === "email_not_confirmed") confirmationEmail.value = email.value.trim();
   } finally {
     submitting.value = false;
   }
@@ -106,8 +139,8 @@ async function formalSubmit() {
     </div>
 
     <div class="login-card card">
-      <h2>登录</h2>
-      <p class="login-sub">{{ useMock ? "测试模式快速体验，正式模式邮箱注册（团队内部使用）" : "团队内部使用，学生凭一次性邀请码注册" }}</p>
+      <h2>{{ mode === 'formal' && formalTab === 'register' ? "创建账号" : "登录" }}</h2>
+      <p class="login-sub">{{ useMock ? "本地演示仅供体验，请勿使用真实密码。" : formalTab === "register" ? "请使用常用邮箱，提交后查收确认邮件。" : "使用注册邮箱登录，查看审核结果或进入平台。" }}</p>
 
       <!-- 测试 / 正式 模式切换（云端部署时仅正式模式） -->
       <div v-if="useMock" class="mode-switch">
@@ -152,37 +185,51 @@ async function formalSubmit() {
         </form>
       </template>
 
-      <!-- 正式模式：邮箱注册 / 登录（内部使用，需邀请码） -->
+      <!-- 正式模式 -->
       <template v-else>
         <div class="login-tabs">
-          <button :class="{ active: formalTab === 'register' }" @click="formalTab = 'register'">邮箱注册</button>
-          <button :class="{ active: formalTab === 'login' }" @click="formalTab = 'login'">邮箱登录</button>
+          <button :class="{ active: formalTab === 'register' }" :disabled="submitting" @click="selectTab('register')">邮箱注册</button>
+          <button :class="{ active: formalTab === 'login' }" :disabled="submitting" @click="selectTab('login')">邮箱登录</button>
         </div>
 
         <form class="login-form formal-form" @submit.prevent="formalSubmit">
-          <label v-if="formalTab === 'register'">姓名（可后改）
-            <input v-model="realName" placeholder="你的真实姓名" />
+          <fieldset v-if="formalTab === 'register'" class="account-types" :disabled="submitting">
+            <legend>账号类型</legend>
+            <div>
+              <label v-for="role in ['student', 'mentor']" :key="role" :class="{ selected: accountType === role }">
+                <input v-model="accountType" name="account-type" type="radio" :value="role" />
+                <component :is="role === 'student' ? GraduationCap : ChalkboardTeacher" :size="18" />
+                {{ roleLabel[role] }}
+              </label>
+            </div>
+          </fieldset>
+          <label v-if="formalTab === 'register'">姓名
+            <input v-model="realName" autocomplete="name" maxlength="80" placeholder="请填写真实姓名，便于审核" :disabled="submitting" required pattern=".*\S.*" />
           </label>
           <label>邮箱
-            <input v-model="email" type="email" required placeholder="name@example.com" />
+            <input v-model.trim="email" type="email" autocomplete="email" required placeholder="name@example.com" :disabled="submitting" @input="confirmationEmail = ''; auth.error = ''" />
           </label>
           <label>密码
-            <input v-model="emailPassword" type="password" minlength="6" required placeholder="至少 6 位" />
+            <input v-model="emailPassword" type="password" :autocomplete="formalTab === 'register' ? 'new-password' : 'current-password'" minlength="6" required placeholder="至少 6 位" :disabled="submitting" />
           </label>
-          <label v-if="formalTab === 'register'">邀请码（团队内部使用）
-            <input v-model="invite" required :placeholder="useMock ? '向团队管理员获取，如 STU2026' : '请输入管理员发放的学生邀请码'" />
-          </label>
-          <p v-if="confirmationSent" role="status">请查收确认邮件，验证邮箱后登录。已有账号可直接登录。</p>
-          <p v-if="auth.error" class="login-error">{{ auth.error }}</p>
+          <p v-if="formalTab === 'register'" class="review-hint">
+            {{ accountType === "mentor" ? "导师申请由平台管理员审核，通过后可进入导师工作台。" : "学生申请由管理员审核，通过后可进入学习平台。" }}
+          </p>
+          <div v-if="confirmationEmail" class="confirmation" role="status">
+            请查收发往 <b>{{ confirmationEmail }}</b> 的确认邮件，验证邮箱后登录查看审核状态。已有账号可直接登录。
+            <button type="button" :disabled="submitting || resendWait > 0" @click="resend">
+              {{ resendWait ? resendWait + " 秒后可重发" : "重新发送确认邮件" }}
+            </button>
+          </div>
+          <p v-if="auth.error" class="login-error" role="alert">{{ auth.error }}</p>
           <button class="btn login-submit" type="submit" :disabled="submitting">
-            <SignIn :size="16" />{{ formalTab === "register" ? "注册并进入" : "登 录" }}
+            <SignIn :size="16" />{{ submitting ? "正在处理…" : formalTab === "register" ? "提交注册" : "登录" }}
           </button>
         </form>
       </template>
 
-      <div v-if="useMock" class="login-foot">
-        还没有账号？
-        <router-link to="/invite">使用邀请码加入</router-link>
+      <div v-if="useMock && mode === 'test'" class="login-foot">
+        <router-link to="/invite">演示邀请码入口</router-link>
       </div>
     </div>
   </div>
@@ -292,7 +339,8 @@ async function formalSubmit() {
 }
 .login-form { display: grid; gap: 14px; }
 .login-form label { display: grid; gap: 6px; font-size: 12px; font-weight: 700; color: #44616b; }
-.login-form input {
+.login-form input:not([type="radio"]) {
+  min-width: 0;
   height: 40px;
   border: 1px solid #dce7eb;
   border-radius: 8px;
@@ -303,9 +351,32 @@ async function formalSubmit() {
 .sms-btn { min-height: 40px; font-size: 12px; }
 .sms-hint { margin: 0; font-size: 11px; color: #a8743f; }
 .sms-hint b { color: #0f7c87; }
-.login-error { margin: 0; color: #a8743f; font-size: 12px; }
+.account-types { margin: 0; border: 0; padding: 0; min-width: 0; }
+.account-types legend { margin-bottom: 6px; padding: 0; color: #44616b; font-weight: 700; font-size: 12px; }
+.account-types > div { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.account-types label { display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 8px; min-height: 44px; cursor: pointer; font-size: 14px; }
+.account-types input { accent-color: var(--teal); width: 15px; height: 15px; margin: 0 3px 0 0; }
+.account-types .selected { color: var(--teal); background: var(--teal-pale); border-color: var(--teal); }
+.review-hint, .confirmation, .login-error { margin: 0; font-size: 13px; line-height: 1.65; }
+.review-hint { color: #51676f; }
+.confirmation { padding: 12px; background: var(--teal-pale); color: var(--deep); border-radius: 8px; overflow-wrap: anywhere; }
+.confirmation button { display: block; border: 0; background: transparent; color: var(--teal); padding: 6px 0 0; font-weight: 700; }
+.confirmation button:disabled { color: #60747c; cursor: default; }
+.login-error { color: #a34f28; }
 .login-submit { justify-content: center; }
 .login-foot { margin-top: 18px; font-size: 12px; color: var(--muted); }
 .login-foot a { color: var(--teal); font-weight: 700; }
+@media (max-width: 1000px) {
+  .login-page { grid-template-columns: minmax(0, 1fr); align-content: center; padding: 20px 14px; gap: 14px; }
+  .login-brand { gap: 12px; padding: 0; background: none; box-shadow: none; }
+  .login-brand h1 { font-size: 28px; }
+  .login-brand img { width: 56px; height: 56px; }
+  .login-brand p { font-size: 12px; margin: 0; }
+  .login-hero > img, .login-brand blockquote { display: none; }
+  .login-card { width: min(100%, 420px); min-width: 0; padding: 22px 20px; margin: auto; }
+  .login-form { gap: 12px; }
+  .login-form label { min-width: 0; }
+  .login-form input:not([type="radio"]) { font-size: 16px; width: 100%; }
+}
 </style>
 

@@ -26,7 +26,10 @@ export const useAuthStore = defineStore("auth", {
           return;
         }
         const raw = localStorage.getItem(KEY);
-        if (raw) this.user = JSON.parse(raw);
+        if (raw) {
+          const saved = JSON.parse(raw);
+          this.user = saved?.mode === "formal" ? api.restoreFormalUser(saved.id) : saved;
+        }
       } catch (e) {
         this.user = null;
         if (!useMock) this.error = e.message;
@@ -71,7 +74,7 @@ export const useAuthStore = defineStore("auth", {
       this.user = { ...acc };
       localStorage.setItem(KEY, JSON.stringify(this.user));
     },
-    // 正式模式：邮箱注册（内部使用，需邀请码，注册后待审核）
+    // 学生和导师均先申请，审核通过后才开放对应工作区。
     async registerEmail(payload) {
       this.loading = true;
       this.error = "";
@@ -99,15 +102,16 @@ export const useAuthStore = defineStore("auth", {
         this.loading = false;
       }
     },
-    // 是否为正式模式用户（邮箱注册的真实学员）
+    // 是否为正式模式用户
     isFormal() {
       return this.user?.mode === "formal";
     },
-    // 是否待审核（正式学员注册后需管理员审核通过）
+    // 是否待审核
     isPending() {
       return this.user?.mode === "formal" && this.user?.status === "pending";
     },
     homePath() {
+      if (this.isPending()) return "/student/pending";
       if (this.role === "mentor") return "/mentor/week";
       if (this.role === "admin" || this.role === "super_admin") return "/admin/people";
       return "/student/home";

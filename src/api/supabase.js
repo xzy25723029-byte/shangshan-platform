@@ -18,7 +18,6 @@ const toClientUser = (p) => ({
   avatar: p.avatar_url || "avatar-user.png",
   mode: "formal",
   status: p.status,
-  invite: p.invited_code,
   createdAt: p.created_at.slice(0, 10),
 });
 
@@ -35,7 +34,8 @@ export async function logout() {
 
 async function profileOf(userId) {
   const profile = await read(client().from("profiles").select("*").eq("id", userId).maybeSingle());
-  if (!profile || profile.status === "rejected" || (profile.status !== "approved" && profile.role !== "student")) {
+  const waiting = profile?.status === "pending" && ["student", "mentor"].includes(profile.role);
+  if (!profile || (!waiting && profile.status !== "approved")) {
     await logout();
     throw new Error(profile ? "账号尚未获准使用，请联系团队管理员" : "账号未完成建档，请联系团队管理员");
   }
@@ -48,35 +48,57 @@ export async function restoreSession() {
   return data.session ? profileOf(data.session.user.id) : null;
 }
 
-export async function registerByEmail({ email, password, name, invite }) {
-  const code = invite?.trim().toUpperCase();
-  if (!code) throw new Error("请填写团队发放的学生邀请码");
+function authFailure(error, fallback) {
+  const code = error.code;
+  const detail = error.message || "";
+  if (code === "email_address_not_authorized" || /email address not authorized/i.test(detail)) {
+    return new Error("邮件服务暂不支持向此邮箱发送确认信，请联系管理员检查发信配置。");
+  }
+  if (error.status === 429 || ["over_email_send_rate_limit", "over_request_rate_limit"].includes(code)) {
+    return new Error("请求次数已达上限，请稍后重试。若已申请注册，请先检查邮箱和垃圾邮件。");
+  }
+  if (["email_provider_disabled", "signup_disabled"].includes(code)) return new Error("邮箱注册暂未开放，请联系管理员。");
+  if (code === "weak_password") return new Error("密码强度不足，请使用更长的密码，包含字母、数字和符号。");
+  if (code === "email_address_invalid") return new Error("请使用能收到确认邮件的有效邮箱。");
+  if (["user_already_exists", "email_exists"].includes(code)) return new Error("该邮箱已注册，请切换到邮箱登录。");
+  if (/database error/i.test(detail)) return new Error("注册建档失败，请联系管理员检查账号注册迁移。");
+  if (/sending confirmation email/i.test(detail)) return new Error("确认邮件发送失败，请联系管理员检查邮件服务。");
+  if (error.status === 0 || /failed to fetch|network/i.test(detail)) return new Error("暂时无法连接账号服务，请检查网络后重试。");
+  return new Error(fallback);
+}
+
+export async function registerByEmail({ email, password, name, accountType }) {
+  if (!["student", "mentor"].includes(accountType)) throw new Error("请选择学生或导师账号");
   const { data, error } = await client().auth.signUp({
     email: email.trim().toLowerCase(),
     password,
-    options: { data: { real_name: name?.trim(), invite_code: code } },
+    options: { data: { real_name: name?.trim(), account_type: accountType } },
   });
-  if (error) {
-    if (error.message.includes("Database error")) {
-      throw new Error("注册未完成，请核对邀请码是否有效、未使用。仍有问题请联系管理员检查数据库");
-    }
-    throw error;
-  }
-  // 开启邮箱确认时，等待用户点击邮件中的确认链接。
+  if (error) throw authFailure(error, "注册未完成，请核对邮箱和密码后重试。");
+  if (!data.user) throw new Error("注册服务未返回账号信息，请稍后重试。");
+  // 开启邮箱确认时不读取业务表，也不假设已建立会话。
   return data.session ? profileOf(data.session.user.id) : null;
+}
+
+export async function resendConfirmation(email) {
+  const { error } = await client().auth.resend({ type: "signup", email: email.trim().toLowerCase() });
+  if (error) throw authFailure(error, "暂时无法重新发送确认邮件，请稍后重试。");
 }
 
 export async function loginByEmail({ email, password }) {
   const { data, error } = await client().auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
   if (error) {
-    if (error.message.includes("Email not confirmed")) throw new Error("请先点击邮件中的链接确认邮箱");
-    throw new Error(error.message.includes("Invalid login") ? "邮箱或密码不正确" : error.message);
+    if (error.code === "email_not_confirmed" || error.message.includes("Email not confirmed")) {
+      throw Object.assign(new Error("请先点击确认邮件中的链接，再登录。"), { code: "email_not_confirmed" });
+    }
+    if (error.code === "invalid_credentials" || error.message.includes("Invalid login")) throw new Error("邮箱或密码不正确");
+    throw authFailure(error, "登录未完成，请稍后重试。");
   }
   return profileOf(data.user.id);
 }
 
 export async function listFormalUsers() {
-  const rows = await read(client().from("profiles").select("*").eq("role", "student")
+  const rows = await read(client().from("profiles").select("*").in("role", ["student", "mentor"])
     .order("created_at", { ascending: false }));
   return rows.map(toClientUser);
 }

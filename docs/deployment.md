@@ -37,6 +37,6 @@
 
 - `plan` 核对版本和预演，检查目标库中已登记的名称和顺序。无业务写入。
 - `baseline` 仅供这个已手工完成 0001–0007、尚无任何登记的项目使用。2026-12-12 在 SQL Editor 执行[只读审计](../supabase/operations/audit_baseline.sql)，十组摘要与本地空库运行到 0007 的结果一致。再次比对[基线](../supabase/operations/baseline.json)后才可执行 [migration repair](https://supabase.com/docs/reference/cli/supabase-migration-repair) 登记版本并预演。历史非空时会拒绝，不重放旧 SQL，不发布网站。
-- `deploy` 显式发布当前 main，即使自动发布开关关闭也会执行。先核对站点，禁止用它试探项目名称。发布后检查登录、注册、邀请码和管理员审核。
+- `deploy` 显式发布当前 main，即使自动发布开关关闭也会执行。先核对站点，禁止用它试探项目名称。发布后检查学生与导师免邀请码注册、邮箱确认、登录和人工审核。
 
 本地需要访问管理 API 时，用自己的 CLI 登录，运行 `npm run db:link` 和 `npm run db:plan`。也可以单独运行 `npm run db:ping` 检查本地前端配置和匿名权限。CLI 固定为 3.6.0，发布脚本[明确指定远端项目](https://supabase.com/docs/guides/local-development/local-and-hosted-projects)。不要复制其他仓库的 `supabase/.temp`、数据库密码或服务端密钥。
