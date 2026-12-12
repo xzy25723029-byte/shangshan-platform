@@ -18,8 +18,17 @@ with t as (
     has_function_privilege('anon',p.oid,'execute'),has_function_privilege('authenticated',p.oid,'execute'))
     from pg_proc p join pg_namespace n on n.oid=pronamespace where nspname in ('public','app_private')
     and not exists(select 1 from pg_depend where classid='pg_proc'::regclass and objid=p.oid and deptype='e')
-  union all select 'grants',concat_ws('|',table_name,grantee,privilege_type,column_name)
-    from information_schema.column_privileges where table_schema='public' and grantee in ('anon','authenticated','PUBLIC')
+  -- information_schema.column_privileges 只展示当前角色可见的授权。直接展开表、列 ACL，
+  -- 使只读 CLI 用户与建表用户看到同一组显式授权。
+  union all select 'grants',concat_ws('|',relname,grantee,privilege_type,attname)
+    from (
+      select distinct c.relname,coalesce(r.rolname,'PUBLIC') as grantee,x.privilege_type,a.attname
+      from t join pg_class c on c.oid=t.oid join pg_attribute a on a.attrelid=c.oid
+      cross join lateral aclexplode(coalesce(c.relacl,'{}') || coalesce(a.attacl,'{}')) x
+      left join pg_roles r on r.oid=x.grantee
+      where a.attnum>0 and not a.attisdropped and (x.grantee=0 or r.rolname in ('anon','authenticated'))
+        and x.privilege_type in ('SELECT','INSERT','UPDATE','REFERENCES')
+    ) privileges
   union all select 'enums',concat_ws('|',typname,enumsortorder,enumlabel) from pg_enum join pg_type on enumtypid=pg_type.oid where typnamespace='public'::regnamespace
   union all select 'seed',name::text from public.roles
   union all select 'seed',code from public.modules

@@ -207,6 +207,9 @@ for (const upgrade of [false,true]) {
       await db.exec(migrationSQL(0, 7));
       const { rows } = await db.query(operation("audit_baseline"));
       verifySchema(rows);
+      await db.exec("create role audit_reader bypassrls; grant pg_read_all_data to audit_reader; set role audit_reader");
+      verifySchema((await db.query(operation("audit_baseline"))).rows);
+      await db.exec("reset role");
       if (process.argv.includes("--audit")) console.table(rows);
       await db.exec(migrationSQL(7));
       await check(db);
