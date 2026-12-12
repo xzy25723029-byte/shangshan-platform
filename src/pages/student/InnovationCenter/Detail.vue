@@ -2,7 +2,7 @@
 import { ref, onMounted } from "vue";
 import { useRoute } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { api } from "../../../api";
+import { api, useMock } from "../../../api";
 import SectionTitle from "../../../components/common/SectionTitle.vue";
 import MilestoneTimeline from "../../../components/project/MilestoneTimeline.vue";
 import {
@@ -14,6 +14,7 @@ import {
 
 const route = useRoute();
 const project = ref(null);
+const loaded = ref(false);
 const todos = ref([]);
 const chat = ref("");
 const memberDialog = ref(false);
@@ -22,10 +23,19 @@ const notesDialog = ref(false);
 
 onMounted(async () => {
   project.value = await api.getProject(route.params.id);
-  if (project.value) todos.value = project.value.todos.map((t) => ({ text: t, done: false }));
+  loaded.value = true;
+  if (useMock && project.value) todos.value = project.value.todos.map((t) => ({ text: t, done: false }));
 });
 
-/* 新建任务：加入任务看板（演示数据内存态） */
+async function toggleTask(task) {
+  try {
+    await api.setTaskDone(task.id, task.done);
+  } catch (error) {
+    task.done = !task.done;
+    ElMessage.error(error.message);
+  }
+}
+
 async function addTask() {
   try {
     const { value } = await ElMessageBox.prompt("新任务名称", "新建任务", {
@@ -34,10 +44,15 @@ async function addTask() {
       inputPlaceholder: "如：补充冬季工况实验",
       inputValidator: (v) => (v && v.trim() ? true : "任务名称不能为空"),
     });
-    project.value.tasks.push({ name: value.trim(), owner: "avatar-user.png", date: "今天" });
+    if (useMock) {
+      project.value.tasks.push({ name: value.trim(), owner: "avatar-user.png", date: "今天" });
+    } else {
+      await api.createProjectTask(project.value.id, value.trim());
+      project.value = await api.getProject(project.value.id);
+    }
     ElMessage({ message: "任务已加入看板", type: "success" });
-  } catch {
-    /* 用户取消 */
+  } catch (error) {
+    if (error instanceof Error) ElMessage.error(error.message);
   }
 }
 
@@ -48,6 +63,7 @@ function askSuggestion(s) {
 </script>
 
 <template>
+  <p v-if="loaded && !project" class="card">未找到可以访问的课题。</p>
   <div v-if="project" class="project-page">
     <div class="project-title" style="background-image: url(/assets/hero-water-city.png)">
       <span>大创中心　›　课题详情</span>
@@ -68,9 +84,9 @@ function askSuggestion(s) {
             <p>{{ project.abstract }}</p>
           </div>
           <div class="card">
-            <SectionTitle title="成员（{{ project.members.length }}）" action="管理成员" @action-click="memberDialog = true" />
+            <SectionTitle :title="`成员（${project.members.length}）`" action="查看成员" @action-click="memberDialog = true" />
             <div class="member-strip">
-              <div v-for="m in project.members" :key="m.name">
+              <div v-for="m in project.members" :key="m.id || m.name">
                 <img :src="`/assets/${m.avatar}`" :alt="m.name" />
                 <b>{{ m.name }}</b><span>{{ m.role }}</span>
               </div>
@@ -84,7 +100,7 @@ function askSuggestion(s) {
         </div>
 
         <div class="project-widgets">
-          <div class="card">
+          <div v-if="useMock" class="card">
             <SectionTitle title="倒计时与待办" note="只提醒，不催促" />
             <div class="countdown">
               <b>{{ project.countdown.days }}</b>天 <b>{{ project.countdown.hours }}</b>小时 <b>{{ project.countdown.minutes }}</b>分钟
@@ -96,14 +112,14 @@ function askSuggestion(s) {
           </div>
           <div class="card">
             <SectionTitle title="任务看板" />
-            <div v-for="task in project.tasks" :key="task.name" class="task-row">
-              <span>{{ task.name }}</span>
+            <div v-for="task in project.tasks" :key="task.id || task.name" class="task-row">
+              <span><input v-if="!useMock" v-model="task.done" type="checkbox" :disabled="!project.canEdit" @change="toggleTask(task)" />{{ task.name }}</span>
               <img :src="`/assets/${task.owner}`" alt="负责人" />
               <small>{{ task.date }}</small>
             </div>
-            <button class="text-link" @click="addTask"><Plus :size="14" />新建任务</button>
+            <button v-if="useMock || project.canEdit" class="text-link" @click="addTask"><Plus :size="14" />新建任务</button>
           </div>
-          <div class="card">
+          <div v-if="useMock" class="card">
             <SectionTitle title="资料与文件" />
             <div v-for="f in project.files" :key="f" class="file-row"><Folder :size="15" />{{ f }}</div>
           </div>
@@ -112,7 +128,7 @@ function askSuggestion(s) {
         <div class="card">
           <SectionTitle title="成员分工" />
           <div class="member-list">
-            <div v-for="m in project.members" :key="m.name">
+            <div v-for="m in project.members" :key="m.id || m.name">
               <img :src="`/assets/${m.avatar}`" :alt="m.name" />
               <span><b>{{ m.name }}</b><small>{{ m.role }}</small></span>
               <p>{{ m.duty }}</p>
@@ -120,7 +136,7 @@ function askSuggestion(s) {
           </div>
         </div>
 
-        <div class="card">
+        <div v-if="useMock" class="card">
           <SectionTitle title="复盘记录" />
           <div class="retro">
             <div class="retro-ok">
@@ -136,19 +152,19 @@ function askSuggestion(s) {
       </div>
 
       <aside>
-        <div class="card">
+        <div v-if="useMock" class="card">
           <SectionTitle title="课题笔记" action="全部笔记" @action-click="notesDialog = true" />
           <div v-for="n in project.notes" :key="n" class="note-row"><FileText :size="15" />{{ n }}</div>
         </div>
         <div class="card">
-          <SectionTitle title="导师建议" />
+          <SectionTitle :title="useMock ? '导师建议' : '项目导师'" />
           <div class="mentor">
             <img :src="`/assets/${project.mentor.avatar}`" :alt="project.mentor.name" />
             <span><b>{{ project.mentor.name }}</b><small>{{ project.mentor.unit }}</small></span>
           </div>
           <p>{{ project.mentor.advice }}</p>
         </div>
-        <div class="card">
+        <div v-if="useMock" class="card">
           <SectionTitle title="AI 助手" />
           <p class="ai-greet">{{ project.ai.greeting }}</p>
           <div class="suggestions">
@@ -165,7 +181,7 @@ function askSuggestion(s) {
     <!-- 成员管理弹窗（查看成员与分工，不设排名） -->
     <el-dialog v-model="memberDialog" title="成员与分工" width="560px">
       <div class="dlg-member-list">
-        <div v-for="m in project.members" :key="m.name" class="dlg-member">
+        <div v-for="m in project.members" :key="m.id || m.name" class="dlg-member">
           <img :src="`/assets/${m.avatar}`" :alt="m.name" />
           <span><b>{{ m.name }}</b><small>{{ m.role }}</small></span>
           <p>{{ m.duty }}</p>

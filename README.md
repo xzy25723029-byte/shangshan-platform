@@ -1,6 +1,6 @@
 # 上善若水 · 本科生科研素养实训平台（第一期）
 
-基于 Vue 3 + Vite + Pinia + Element Plus 的正式工程，UI 以已交付的 HTML 原型为视觉源（现代水科技：白底 / 冰蓝 / 青绿 / 浅灰蓝，无黑色界面、无水墨山水化）。数据层默认 **Mock 先行**，接入 Supabase 后一键切换（UI 不动）。
+基于 Vue 3 + Vite + Pinia + Element Plus 的正式工程。默认使用本地演示数据。云端模式使用 Supabase Auth 和 PostgreSQL，详见[数据库设计与关系图](docs/database-design.md)和[接入指南](docs/backend-integration.md)。
 
 ## 快速开始
 
@@ -25,7 +25,7 @@ npm run preview
 | 内容管理员 | 内容管理员 | 人物库 / 视频资源 / 模块配置 |
 | 平台管理员 | 平台管理员 | 同上 + 未来管理能力 |
 
-邀请码：`STU2026`（学生）/ `MEN2026`（导师）/ `ADM2026`（内容管理员）/ `SUP2026`（平台管理员）。
+以下邀请码仅供本地演示使用。云端需单独签发一次性学生码。演示码包括 `STU2026`（学生）、`MEN2026`（导师）、`ADM2026`（内容管理员）、`SUP2026`（平台管理员）。
 
 ## 第一期范围（v3 开发方案）
 
@@ -45,7 +45,7 @@ npm run preview
 
 ```
 src/
-├── api/          # 适配层：mock 实现 / supabase 待接实现（VITE_USE_MOCK 切换）
+├── api/          # 适配层：mock / Supabase（VITE_USE_MOCK 切换）
 ├── data/         # 内容数据（第0-3层模块、人物、原话墙、大创、毕设…）
 ├── layouts/      # AppShell / SidebarNav / TopbarSearch / AIMentorDock
 ├── components/   # 全站复用组件（ModuleDetailTemplate、MilestoneTimeline、RadarProfile…）
@@ -54,7 +54,8 @@ src/
 ├── stores/       # auth / app
 └── styles/       # 设计令牌 + 原型样式移植 + Element Plus 主题重写
 supabase/
-├── migrations/   # 31 张表 DDL + RLS + 种子数据
+├── migrations/   # 35 张业务表、RLS、触发器和种子数据
+├── operations/   # 工作人员建档、学生邀请码
 └── functions/    # ai-mentor（LLM 代理）/ storage-signed（预签名上传）
 scripts/qa-smoke.mjs   # 88 项 QA 冒烟测试（Playwright）
 docs/backend-integration.md  # 接口分界与接入步骤
@@ -85,27 +86,6 @@ npm run audit        # 使用体验审计：死按钮/遮挡/裁切/坏图/坏�
 
 ## 接入 Supabase / 部署 EdgeOne Pages
 
-见 `docs/backend-integration.md`。部署：推送到 Git 仓库后，腾讯云 EdgeOne Pages 关联仓库自动构建（`npm run build`，输出 `dist/`），纯静态托管，无常驻后端进程。
+生产环境使用 [GitHub Actions 发布流程](docs/deployment.md)。合并前检查构建和数据库权限，发布前先校验站点，再应用新增迁移并发布静态文件。已经安装的生产库无需再次执行全量 SQL。
 
-### 云端部署（腾讯云 EdgeOne Pages）
-
-**方式一 · 一键部署按钮**（推荐，已配置 `edgeone.json`，构建配置自动读取）：
-
-[![使用 EdgeOne 部署](https://cdnstatic.tencentcs.com/edgeone/pages/deploy.svg)](https://edgeone.ai/pages/new?repository-url=https%3A%2F%2Fgithub.com%2Fxzy25723029-byte%2Fshangshan-platform)
-
-点击上方按钮 → 登录腾讯云 → 授权连接 GitHub（选择 `xzy25723029-byte` 账号）→ 确认仓库与分支 `main` → 开始部署。构建配置已由仓库根目录 `edgeone.json` 提供：
-
-```json
-{
-  "name": "shangshan-platform",
-  "installCommand": "npm install",
-  "buildCommand": "npm run build",
-  "outputDirectory": "./dist",
-  "nodeVersion": "22.11.0"
-}
-```
-
-**方式二 · 控制台手动创建**：腾讯云控制台 → EdgeOne → Pages 服务 → 创建项目 → 关联 GitHub 仓库 `shangshan-platform` → 分支 `main` → 构建设置按 `edgeone.json` 填写（构建命令 `npm run build`，输出目录 `dist`）→ 开始部署。
-
-部署完成后获得公网网址（`https://<项目名>.edgeone.app`），之后每次推送 `main` 自动重新构建。
-
+[首次建库和账号配置](docs/backend-integration.md) · [数据库设计](docs/database-design.md) · [工作流](.github/workflows/release.yml)

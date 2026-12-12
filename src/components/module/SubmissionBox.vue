@@ -2,6 +2,7 @@
 import { ref } from "vue";
 import { ElMessage } from "element-plus";
 import FileUploadBox from "../common/FileUploadBox.vue";
+import { useMock } from "../../api";
 
 /* 提交验收：不显示提交次数，不做排名，不设「未通过」
    交互：可上传文件、可保存草稿、提交后只回一句「已收到」 */
@@ -26,8 +27,9 @@ function submit() {
 <template>
   <div class="submission">
     <p class="sub-desc">{{ desc }}</p>
-    <FileUploadBox :accept="accept" @change="(f) => (files = f)" />
-    <div class="button-row">
+    <p v-if="!useMock" class="sub-done">文件上传尚未开启，请在本机保留验收材料。</p>
+    <FileUploadBox v-else :accept="accept" @change="(f) => (files = f)" />
+    <div v-if="useMock" class="button-row">
       <button class="btn" :disabled="submitted" @click="submit">{{ submitted ? "已提交" : "提交验收" }}</button>
       <button class="btn ghost" @click="ElMessage({ message: '草稿已保存', type: 'info' })">保存草稿</button>
     </div>

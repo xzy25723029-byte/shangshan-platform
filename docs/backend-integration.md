@@ -1,85 +1,106 @@
-# 后端接入说明（Supabase + Edge Function）
+# 上善若水 · 接入 Supabase
 
-## 零、当前进度（2026-08 已就绪）
+**维护现有生产库请先看[增量迁移和自动部署](deployment.md)。** 以下 SQL Editor 安装步骤只用于独立的新项目和明确停留在 0004 的旧项目。生产库已具备 0007 的结构，重复执行 0004 会误批待审账号。
 
-**代码已全部就绪**，只需在 Supabase 控制台建项目并跑迁移：
+先看[表关系、权限与功能边界](database-design.md)。新项目的注册、审核、学习记录和导师批阅只需要 Supabase Auth 和 Data API。部署前准备好项目 URL 和 Publishable Key。无需将密码或后台密钥交给前端。
 
-- ✅ `src/api/supabase.js` 完整实现：邮箱注册（邀请码校验）/ 登录 / 学员审核 / 思想札记 / 啃硬骨头 / 认知侧写 / 治学军规 / 初心档案 / 原话墙（真实表 + RLS）
-- ✅ `supabase/migrations/0004_cloud.sql`：profiles 审核状态列 + 邀请码种子
-- ✅ Edge Function `validate-invite`（邀请码校验，service role）
-- 🔄 大创 / 毕设 / 导师端等：本地演示降级（控制台告警），后续逐个接入
-- ❌ 微信登录：需学校主体资质，暂缓
+## 1. 确认项目状态
 
-**操作步骤见文末「五、实操清单」**。
+在 [Supabase 控制台](https://supabase.com/dashboard) 新建项目，或选择已有的上善若水项目。推荐单独使用一个项目。在 **SQL Editor** 可先做只读检查。
 
-## 一、逻辑分界：直接接口 vs Edge Function
+~~~sql
+select to_regclass('public.profiles') as profiles,
+       exists (select 1 from information_schema.columns where table_schema='public'
+               and table_name='profiles' and column_name='status') as has_review_status,
+       to_regprocedure('app_private.register_student()') as signup_trigger_function,
+       to_regclass('public.graduation_logs') as graduation_logs;
+~~~
 
-| 逻辑 | 走哪里 | 原因 |
-|---|---|---|
-| 登录 / 注册 / 会话 | Supabase Auth（直接接口） | 标准能力，anon key 即可 |
-| 个人记录读写（札记、啃硬骨头、初心档案、认知侧写、调研记录） | Supabase 直接接口 | RLS 保护，学生只见自己的行 |
-| 提交与批阅（submissions / reviews / 技能包授权记录） | Supabase 直接接口 | RLS 限制导师只能批阅所指导学生的内容 |
-| 内容读取（人物库、视频、模块、原话墙已发布） | Supabase 直接接口 | RLS 只读策略 |
-| 内容写入（管理端人物/视频/模块配置） | Supabase 直接接口（admin/super_admin 角色命中 RLS 写入策略） | RLS 校验角色 |
-| **AI 对话代理（水问）** | **Edge Function `ai-mentor`** | LLM 密钥只放函数环境变量 |
-| **文件上传** | **Edge Function `storage-signed`** | 签发预签名 URL，service role 只在函数内 |
-| **邀请码校验** | **Edge Function `validate-invite`** | invitations 表对匿名不可读（RLS），service role 校验 |
-| **管理员批量操作 / 审计写入** | **Edge Function**（预留） | service role + audit_logs 无普通用户写入策略 |
+在项目根目录执行 `npm ci` 和 `npm run db:bundle` 可重新生成两份脚本。在 SQL Editor 中按下表**只运行一份**，完整复制文件内容并执行一次。文件内已包含事务。
 
-## 二、接入步骤
+| 当前情况 | 操作 |
+|---|---|
+| 全新空项目 | 运行 `outputs/supabase-install.sql`，包含 0001 至 0007 |
+| 确认已完整执行原仓库的 0001 至 0004，有审核列，尚无新注册触发器 | 备份后运行 `outputs/supabase-upgrade-0004.sql`，只包含 0005 至 0007 |
+| 已执行 0007 | 跳过建库和升级，直接配置账号 |
+| 其他状态、同名表或自定义策略 | 先对照 `supabase/migrations/` 确认已经执行的版本和差异，避免重放。若使用 Supabase CLI 管理历史，沿用 CLI 按序应用缺失的迁移 |
 
-1. **创建 Supabase 项目**，在 SQL Editor 依次执行：
-   - `supabase/migrations/0001_schema.sql`
-   - `supabase/migrations/0002_rls.sql`
-   - `supabase/migrations/0003_seed.sql`
-2. **复制 `.env.example` 为 `.env`**，填写：
-   ```env
-   VITE_USE_MOCK=false
-   VITE_SUPABASE_URL=https://<project-ref>.supabase.co
-   VITE_SUPABASE_ANON_KEY=<anon key>
-   ```
-3. **部署 Edge Function**：
-   ```bash
-   supabase link --project-ref <project-ref>
-   supabase secrets set AI_MENTOR_API_KEY=<平台 LLM 密钥>
-   supabase functions deploy ai-mentor
-   supabase functions deploy storage-signed
-   ```
-4. **创建 Storage bucket**：`shangshan-files`（private）。
-5. **本地运行**：`npm run dev`（此时页面数据走 `src/api/supabase.js`，按 `src/api/mock.js` 的函数签名逐个对接真实查询）。
-6. **角色账号**：通过 Auth 创建用户后，在 `profiles` 表补一行 `role`（学生/导师/管理员），并设置 `mentor_id` 建立指导关系——导师端可见性依赖该字段。
+**已有系统升级前**，先停用旧版 `validate-invite` 或替换为仓库中的兼容版本，避免旧函数继续使用后台权限直接建档。新版前端直接调用 Auth，新项目不需要部署此函数。不要重跑 0004，它会把所有待处理账号设为通过。升级会让未使用的四个演示码过期，不会撤销旧账号，建议核对已有工作人员和导师关系。
 
-## 五、实操清单（2026-08 版）
+下面的查询仅适用于旧库。第一条若有结果，请先人工核对重复关联，避免创建唯一索引时失败。第二条用于复核旧权限。
 
-1. **建项目**：https://supabase.com → New project → Name `shangshan`、Region **Singapore**、免费 Plan
-2. **跑迁移**：SQL Editor 按序执行 `0001_schema.sql` → `0002_rls.sql` → `0003_seed.sql` → `0004_cloud.sql`
-3. **部署函数**：Edge Functions → `validate-invite`（粘贴 `supabase/functions/validate-invite/index.ts`）→ Secrets 添加 `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`
-4. **拿凭据**：Settings → API → Project URL + anon public key → 发给开发者
-5. **配置部署**：`.env` 填三项 → `npm run build` → 部署 Cloudflare Pages（`shangshan.pages.dev`）
-6. **管理员账号**：注册任意邮箱 → SQL Editor：
-   ```sql
-   update profiles set role = 'admin', status = 'approved' where username = '你的注册邮箱';
-   ```
-7. **验证**：云端注册（邀请码 STU2026）→ 待审核 → 管理员通过 → 登录写数据
+~~~sql
+select student_id, source_type, source_id, direction, count(*)
+from public.deliverables where source_id is not null and status = 'active'
+group by 1,2,3,4 having count(*) > 1;
 
-## 三、权限模型速查（RLS 已实现）
+select id, username, role, status, mentor_id from public.profiles
+where role <> 'student' or invited_code in ('MEN2026','ADM2026','SUP2026');
+~~~
 
-| 数据 | 学生 | 导师 | 管理员 |
-|---|---|---|---|
-| 自己的私密记录 | 读+写 | 所指导学生的只读/反馈 | 全量 |
-| 认知侧写 | 本人读+写 | 所指导学生的只读（页面标注「不构成评价」） | 只读 |
-| 能力标签 | 只读 | 可授予（写 `skill_tag_sources`） | 可授予 |
-| 技能包授权 | 只读 | 可授予（写 `mentor_skill_grants`） | 可授予 |
-| 内容资源 | 读 | 读 | 读+写 |
-| 审计日志 | — | — | 只读（写入仅 service role） |
+新约束会检查新增和变更的关联。旧记录可能有未匹配的来源，安装或升级后可以执行下列全量校验。若发现历史孤立记录，先核对来源并纠正，再运行相应的校验。
 
-**防自封核心**：`skill_tag_sources` 的 insert 策略只放行 `mentor/admin/super_admin` 角色；
-学生角色没有任何 insert 策略命中，数据库层直接拒绝——界面也不提供「自己添加能力标签」入口。
+~~~sql
+alter table public.submissions validate constraint submissions_project_fk;
+alter table public.deliverables validate constraint deliverable_source_required;
+alter table public.deliverables validate constraint deliverable_graduation_fk;
+alter table public.deliverables validate constraint deliverable_innovation_fk;
+~~~
 
-## 四、红线在数据层的落点
+## 2. 设置 Auth 和管理账号
 
-- **平权**：`reviews.verdict` 只有 `ok / warm` 两个枚举值（通过 / 请再想想），无「未通过」；
-  `hard_bone_records.outcome` 四种结局平权存储。
-- **不淘汰人**：预警只提醒（前端展示），无自动处置逻辑；无强制倒计时字段。
-- **不游戏化**：数据库无积分/徽章/等级/排行相关字段。
-- **AI 密钥**：`ai-mentor` 函数环境变量持有平台密钥；学生 Key 只存浏览器 localStorage，不进任何表。
+1. 开启 Email 登录、允许新用户注册，建议保留邮箱确认。将 Auth 的 Site URL 设为实际站点根地址，本地开发可使用 `http://127.0.0.1:4173`。确认邮件会跳转到配置的站点。[Supabase 邮箱登录指南](https://supabase.com/docs/guides/auth/passwords)
+2. 在 **Authentication → Users** 创建首位管理账号，确认该邮箱归属，复制用户 UID。在 SQL Editor 打开[工作人员建档脚本](../supabase/operations/provision_staff.sql)，替换 UID、姓名，角色保留 `super_admin`。返回一行表示成功。导师和内容管理员分别用 `mentor` 和 `admin` 独立建档。
+3. 运行[发放学生邀请码](../supabase/operations/create_student_invites.sql)。默认生成一个七天有效的随机码，需要多人时修改脚本中的数量。每人一码，单独发送。学生在网页注册时核销，注册成功后静待人工审核。若已核销但没有收到确认邮件，请先检查 Auth 用户和邮件投递情况。
+4. 在 Data API 设置中确认应用能访问 `public`，保持 `app_private` 未公开。不要给匿名用户开表权限。应用通过触发器创建注册档案，触发器失败会回滚对应注册。[Supabase 用户管理指南](https://supabase.com/docs/guides/auth/managing-user-data)
+
+## 3. 配置前端和云端托管
+
+从项目 **Connect** 复制 URL 和 Publishable Key。在根目录创建本地文件 `.env.local`，或在 EdgeOne Pages 等托管平台的构建环境中填写相同变量。
+
+~~~dotenv
+VITE_USE_MOCK=false
+VITE_SUPABASE_URL=https://你的项目编号.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_替换为项目公开密钥
+~~~
+
+旧配置可继续使用 `VITE_SUPABASE_ANON_KEY`。Vite 会将前端变量打包进网页，切勿填入数据库连接串、数据库密码、`sb_secret_` 或 `service_role`。密钥类型参见 [Supabase 官方说明](https://supabase.com/docs/guides/getting-started/api-keys)。
+
+本地重启 `npm run dev`，线上重新构建 `npm run build` 并发布 `dist/`。云端模式的登录页只显示邮箱注册和登录。如果仍出现四个演示账号，检查构建环境中的 `VITE_USE_MOCK` 是否为小写的 `false`。
+
+## 4. 审核和关联导师
+
+学生完成注册与邮箱确认后，管理员在 **用户与角色** 页面通过学生申请。学生刷新或重新登录即可进入。主导师由数据库管理人员绑定，下面的 UID 都要替换为 Auth 中的实际值。成功时应返回一行。
+
+~~~sql
+update public.profiles as s set mentor_id = m.id
+from public.profiles as m
+where s.id = '学生 UID'::uuid and s.role = 'student' and s.status = 'approved'
+  and m.id = '导师 UID'::uuid and m.role = 'mentor' and m.status = 'approved'
+returning s.real_name, s.mentor_id;
+~~~
+
+需要启用大创或毕设时，再按实际情况分别建档。以下语句使用已审核学生和已绑定的主导师。新课题返回的 ID 用于添加成员和里程碑。
+
+~~~sql
+insert into public.projects (name, owner_id, mentor_id, started_at)
+select '实际课题名称', id, mentor_id, current_date from public.profiles
+where id = '负责人 UID'::uuid and role = 'student' and status = 'approved'
+returning id;
+
+insert into public.project_members(project_id, student_id, role, duty)
+values ('上面返回的课题 ID'::uuid, '组员 UID'::uuid, '组员', '实际分工');
+
+insert into public.graduation_projects (student_id, title, mentor_id, stage)
+select id, '实际毕设题目', mentor_id, '选题确认' from public.profiles
+where id = '学生 UID'::uuid and role = 'student' and status = 'approved'
+returning id;
+~~~
+
+## 5. 验收
+
+- **云端连通性**　配置好公开密钥后运行 `npm run db:ping`。它按生产构建的环境变量检查 Auth、各表的匿名访问限制和本地 CLI 的项目指向，不创建账号、不查询业务行、不写入数据。若前端与 CLI 指向不同项目，请先核实目标，暂勿使用 `supabase db push`。
+- **本地检查**　`npm run db:check` 使用临时 PGlite 数据库模拟 Auth 表、UID 和数据库角色，验证新装、升级和访问控制。该命令不会连接真实 Supabase，也不验证邮件送达或托管网关。
+- **实际站点**　用不同浏览器会话分别登录学生、导师和管理员。确认待审核学生无法进入课程，通过后提交一篇札记，导师填写批语，学生刷新后应读到原文、结论和反馈。另一名学生不应看到这篇札记。
+- **排查**　注册提示数据库错误时，检查邀请码是否为未过期、未使用的学生码，再查 Auth 与 Postgres 日志。导师列表为空时，核对 `mentor_id` 和双方的审核状态。如果出现 `42501`，核对迁移版本、登录身份与授权，保持 RLS 开启。
+- **后续能力**　现阶段不需要部署 `ai-mentor` 和 `storage-signed`。文件上传尚未开放，文件元数据、私有对象、上传完成校验与授权下载需要单独联调。

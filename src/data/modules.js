@@ -5,6 +5,20 @@
    第3层 4 个方向
    ============================================================ */
 
+import { BILIBILI_LIBRARY } from "./videos.js";
+
+// 两种数据源共用课程正文和内置视频，云端还可追加教学资源。
+export function withVideos(m) {
+  const detail = m.detail || (m.id === "paper-figure" ? moduleDemoContent : moduleBrief(m));
+  const lib = BILIBILI_LIBRARY[m.id];
+  if (!lib || detail.videos.must.length) return { ...m, detail };
+  const videos = {
+    must: lib.filter((v) => v.level === "必看"),
+    optional: lib.filter((v) => v.level === "需要时再看"),
+  };
+  return { ...m, detail: { ...detail, videos } };
+}
+
 /* ---------- 第1层 · 基础底座（新兵连） ---------- */
 export const layer1Modules = [
   {

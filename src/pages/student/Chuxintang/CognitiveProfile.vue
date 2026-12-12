@@ -23,9 +23,13 @@ function update(key, v) {
 }
 
 async function save() {
-  await api.submitCognitiveAnswers({ ...draft.value });
-  profile.value = await api.getCognitiveProfile();
-  ElMessage({ message: "认知侧写已更新（仅用于自己 vs 自己）", type: "success" });
+  try {
+    await api.submitCognitiveAnswers({ ...draft.value });
+    profile.value = await api.getCognitiveProfile();
+    ElMessage({ message: "认知侧写已更新（仅用于自己 vs 自己）", type: "success" });
+  } catch (error) {
+    ElMessage.error(error.message);
+  }
 }
 </script>
 

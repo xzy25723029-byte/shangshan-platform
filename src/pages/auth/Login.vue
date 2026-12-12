@@ -22,6 +22,7 @@ const email = ref("");
 const emailPassword = ref("");
 const realName = ref("");
 const invite = ref("");
+const confirmationSent = ref(false);
 const testTab = ref("demo"); // demo | form（测试模式子标签）
 const formalTab = ref("register"); // register | login（正式模式子标签）
 
@@ -62,6 +63,7 @@ async function login() {
 /* 正式模式注册 / 登录（邮箱 + 邀请码，内部使用） */
 async function formalSubmit() {
   submitting.value = true;
+  confirmationSent.value = false;
   try {
     if (formalTab.value === "register") {
       await auth.registerEmail({
@@ -70,6 +72,12 @@ async function formalSubmit() {
         name: realName.value,
         invite: invite.value,
       });
+      if (!auth.user) {
+        confirmationSent.value = true;
+        formalTab.value = "login";
+        emailPassword.value = "";
+        return;
+      }
     } else {
       await auth.loginEmail({ email: email.value, password: emailPassword.value });
     }
@@ -99,7 +107,7 @@ async function formalSubmit() {
 
     <div class="login-card card">
       <h2>登录</h2>
-      <p class="login-sub">测试模式快速体验；正式模式邮箱注册（团队内部使用）</p>
+      <p class="login-sub">{{ useMock ? "测试模式快速体验，正式模式邮箱注册（团队内部使用）" : "团队内部使用，学生凭一次性邀请码注册" }}</p>
 
       <!-- 测试 / 正式 模式切换（云端部署时仅正式模式） -->
       <div v-if="useMock" class="mode-switch">
@@ -162,8 +170,9 @@ async function formalSubmit() {
             <input v-model="emailPassword" type="password" minlength="6" required placeholder="至少 6 位" />
           </label>
           <label v-if="formalTab === 'register'">邀请码（团队内部使用）
-            <input v-model="invite" required placeholder="向团队管理员获取，如 STU2026" />
+            <input v-model="invite" required :placeholder="useMock ? '向团队管理员获取，如 STU2026' : '请输入管理员发放的学生邀请码'" />
           </label>
+          <p v-if="confirmationSent" role="status">请查收确认邮件，验证邮箱后登录。已有账号可直接登录。</p>
           <p v-if="auth.error" class="login-error">{{ auth.error }}</p>
           <button class="btn login-submit" type="submit" :disabled="submitting">
             <SignIn :size="16" />{{ formalTab === "register" ? "注册并进入" : "登 录" }}
@@ -171,7 +180,7 @@ async function formalSubmit() {
         </form>
       </template>
 
-      <div class="login-foot">
+      <div v-if="useMock" class="login-foot">
         还没有账号？
         <router-link to="/invite">使用邀请码加入</router-link>
       </div>

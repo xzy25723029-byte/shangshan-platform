@@ -10,12 +10,14 @@ import { PenNib } from "@/icons";
    签署但不做仪式化奖励：无徽章、无积分、无庆祝动效 */
 
 const signed = ref(false);
+const signedAt = ref("");
 const agreed = ref(oathRules.map(() => false));
 const loading = ref(false);
 
 onMounted(async () => {
   const res = await api.getOathStatus();
   signed.value = res.signed;
+  signedAt.value = res.signedAt;
   if (res.signed) agreed.value = oathRules.map(() => true);
 });
 
@@ -25,9 +27,15 @@ async function doSign() {
     return;
   }
   loading.value = true;
-  await api.signOath();
-  signed.value = true;
-  loading.value = false;
+  try {
+    await api.signOath();
+    signed.value = true;
+  } catch (error) {
+    ElMessage.error(error.message);
+    return;
+  } finally {
+    loading.value = false;
+  }
   ElMessage({ message: "军规已签署。约定不是给别人看的，是给自己守的。", type: "success" });
 }
 </script>
@@ -56,7 +64,7 @@ async function doSign() {
         <button class="btn" :disabled="loading" @click="doSign">签署治学军规</button>
       </div>
       <div v-else class="oath-done">
-        <p>你已于今日签署治学军规。这里不做排名、不发徽章——约定只对自己生效。</p>
+        <p>你已于{{ signedAt || "今日" }}签署治学军规。这里不做排名、不发徽章——约定只对自己生效。</p>
       </div>
     </div>
   </div>

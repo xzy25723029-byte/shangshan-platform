@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { api } from "../api";
+import { api, useMock } from "../api";
 import { demoAccounts } from "../api/mock";
 
 const KEY = "ss_session";
@@ -19,12 +19,17 @@ export const useAuthStore = defineStore("auth", {
     canManageContent: (s) => ["admin", "super_admin"].includes(s.user?.role),
   },
   actions: {
-    restore() {
+    async restore() {
       try {
+        if (!useMock) {
+          this.user = await api.restoreSession();
+          return;
+        }
         const raw = localStorage.getItem(KEY);
         if (raw) this.user = JSON.parse(raw);
-      } catch {
+      } catch (e) {
         this.user = null;
+        if (!useMock) this.error = e.message;
       }
     },
     async login(credentials) {
@@ -60,6 +65,7 @@ export const useAuthStore = defineStore("auth", {
     },
     // 演示入口：直接选择演示账号
     async loginAs(accountId) {
+      if (!useMock) return;
       const acc = demoAccounts.find((a) => a.id === accountId);
       if (!acc) return;
       this.user = { ...acc };
@@ -71,7 +77,7 @@ export const useAuthStore = defineStore("auth", {
       this.error = "";
       try {
         this.user = await api.registerByEmail(payload);
-        localStorage.setItem(KEY, JSON.stringify(this.user));
+        if (useMock) localStorage.setItem(KEY, JSON.stringify(this.user));
       } catch (e) {
         this.error = e.message || "注册失败";
         throw e;
@@ -85,7 +91,7 @@ export const useAuthStore = defineStore("auth", {
       this.error = "";
       try {
         this.user = await api.loginByEmail(payload);
-        localStorage.setItem(KEY, JSON.stringify(this.user));
+        if (useMock) localStorage.setItem(KEY, JSON.stringify(this.user));
       } catch (e) {
         this.error = e.message || "登录失败";
         throw e;

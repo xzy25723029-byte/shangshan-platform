@@ -22,7 +22,13 @@ const allList = () => users.value;
 const statusLabel = { pending: "待审核", approved: "已通过", rejected: "已拒绝" };
 
 async function review(u, action) {
-  await api.reviewUser(u.id, action);
+  try {
+    await api.reviewUser(u.id, action);
+  } catch (error) {
+    ElMessage.error(error.message);
+    await load();
+    return;
+  }
   ElMessage({
     message: action === "approve" ? `已通过「${u.name}」的注册` : `已拒绝「${u.name}」的注册`,
     type: action === "approve" ? "success" : "info",
@@ -81,7 +87,7 @@ async function review(u, action) {
           </tr>
         </tbody>
       </table>
-      <p class="ur-note">说明：审核通过后学员可用邮箱登录进入平台；拒绝不设次数限制，学员可重新注册或联系管理员。</p>
+      <p class="ur-note">审核通过后学员可用邮箱登录进入平台。需要复核时，请联系平台管理员。</p>
     </div>
   </div>
 </template>

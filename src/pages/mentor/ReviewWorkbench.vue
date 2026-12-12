@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted } from "vue";
-import { api } from "../../api";
+import { api, useMock } from "../../api";
 import SectionTitle from "../../components/common/SectionTitle.vue";
 import { MagnifyingGlass, Funnel, FileText, DownloadSimple, File } from "@/icons";
 
@@ -24,8 +24,10 @@ const filtered = () =>
 
 async function select(id) {
   selectedId.value = id;
-  current.value = await api.getReview(id);
-  reply.value = current.value.feedback || "";
+  const item = await api.getReview(id);
+  if (selectedId.value !== id) return;
+  current.value = item;
+  reply.value = item?.feedback || "";
   statusMsg.value = "";
 }
 
@@ -34,10 +36,17 @@ async function submit(verdict) {
     statusMsg.value = "请先填写具体反馈，再请学生再想想";
     return;
   }
-  await api.submitReview(current.value.id, { verdict, feedback: reply.value.trim() });
+  const id = current.value.id;
+  try {
+    await api.submitReview(id, { verdict, feedback: reply.value.trim() });
+  } catch (error) {
+    statusMsg.value = error.message;
+    return;
+  }
   const updated = await api.getReviewQueue();
   queue.value = updated;
-  current.value = await api.getReview(current.value.id);
+  if (selectedId.value !== id) return;
+  current.value = await api.getReview(id);
   statusMsg.value = verdict === "ok" ? "已通过" : "已请学生再想想";
 }
 </script>
@@ -61,6 +70,7 @@ async function submit(verdict) {
           <input placeholder="搜索学生姓名或课题" />
           <Funnel :size="15" />
         </label>
+        <p v-if="!filtered().length">暂无对应的提交记录</p>
         <button
           v-for="r in filtered()"
           :key="r.id"
@@ -83,13 +93,13 @@ async function submit(verdict) {
           <img :src="`/assets/${current.avatar}`" :alt="current.student" />
           <div>
             <h2>{{ current.student }}</h2>
-            <span>水环境治理组　大三　学号 20221056</span>
+            <span>{{ useMock ? "水环境治理组　大三　学号 20221056" : current.grade }}</span>
             <p>提交任务：{{ current.task }}</p>
           </div>
         </div>
         <div class="card doc-viewer">
           <SectionTitle title="提交内容" />
-          <div class="doc-toolbar">
+          <div v-if="useMock" class="doc-toolbar">
             <FileText :size="15" />研究报告.pdf
             <span>－　100%　＋</span>
             <DownloadSimple :size="15" />
@@ -100,14 +110,14 @@ async function submit(verdict) {
               <h4 v-if="s.sub">{{ s.sub }}</h4>
               <p>{{ s.p }}</p>
             </template>
-            <img :src="`/assets/${current.content.figure}`" alt="报告内研究图表" />
+            <img v-if="current.content.figure" :src="`/assets/${current.content.figure}`" alt="报告内研究图表" />
           </article>
         </div>
       </div>
 
       <aside v-if="current" class="review-side">
         <div class="card">
-          <SectionTitle title="附件资料（{{ current.attachments?.length || 0 }}）" />
+          <SectionTitle :title="`附件资料（${current.attachments?.length || 0}）`" />
           <div v-for="f in current.attachments || []" :key="f" class="file-row">
             <File :size="15" />{{ f }}<DownloadSimple :size="14" />
           </div>
@@ -118,6 +128,7 @@ async function submit(verdict) {
         </div>
         <div class="card feedback">
           <SectionTitle title="我的反馈" />
+          <p v-if="!useMock && current.verdict">上次结论为「{{ current.verdict === "ok" ? "通过" : "请再想想" }}」</p>
           <textarea v-model="reply" placeholder="请针对研究设计、数据处理、结果分析、讨论逻辑等方面给出具体修改建议…" />
           <div class="button-row">
             <button class="btn" @click="submit('ok')">通过</button>

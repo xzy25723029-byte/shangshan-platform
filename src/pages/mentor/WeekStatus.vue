@@ -44,6 +44,7 @@ onMounted(async () => {
     <div class="week-layout">
       <div class="card week-schedule">
         <SectionTitle title="一周安排" note="只提醒，不催促" />
+          <p v-if="!status.weekSummary.length">暂无安排</p>
         <div v-for="d in status.weekSummary" :key="d.day" class="week-day">
           <b>{{ d.day }}</b>
           <div>

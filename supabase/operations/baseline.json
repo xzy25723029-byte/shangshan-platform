@@ -1,0 +1,23 @@
+{
+  "migrations": {
+    "0001_schema.sql": "bc0b81a5fb4d5e9ff73ff886bb24375b2cc07ff78eb3e9646663348e66787a48",
+    "0002_rls.sql": "a371e0da48fb060b3921b9cf832c80be4eb1aa17b688af15ec8795b33dd92653",
+    "0003_seed.sql": "30d5674241b944307d941349c59e294b966dee4268a0b7a9da684b442138405c",
+    "0004_cloud.sql": "7497e6d094edc05e6ab6aa05314635d92a16b879f4bfd89f40f043382199a78a",
+    "0005_access.sql": "f604d1a40cd39d8db4f2a292870fe8cc84ef68de33cb5ae1ccfc7df936235d32",
+    "0006_learning.sql": "130673dcc0190d45c2c3d94ca2ec9dac6e96252e0dc3d85860e5915825b7e03b",
+    "0007_projects.sql": "eb2b3eeedafff33de5b8d08968e2747dda936127ec649a92d77cf1af5ec885db"
+  },
+  "schema": {
+    "constraints": "5c76f8383cd59a2dec4591b284b9798a",
+    "enums": "a5fabf84e57fd9cf11e2da7db4bd5abb",
+    "fields": "ea87eb6688df65aaea95b88b351b16d7",
+    "functions": "c699351428c8cb4fe644daa482ebd8c8",
+    "grants": "6566ab7158fa0e6cc45c27cd3e0b9f91",
+    "indexes": "e1f1362e4e84a5b2c5713e6aa2a53422",
+    "policies": "5b44efdb1cb8f61595f1ebe28e12ef58",
+    "seed": "b5656387a8bcedbb6769ee34a1a01768",
+    "tables": "86c57ad888183b2e191b7fbd0940f24e",
+    "triggers": "7857c3dcf0b50fcb257fbe5446f15fc7"
+  }
+}

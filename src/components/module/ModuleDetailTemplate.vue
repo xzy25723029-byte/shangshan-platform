@@ -51,7 +51,7 @@ defineProps({
 
     <section class="card m-block">
       <SectionTitle :n="4" title="自查清单" note="不勾选也可以提交" />
-      <Checklist :items="module.detail.checklist" />
+      <Checklist :items="module.detail.checklist" :module-id="module.moduleId" :saved="module.checked" />
     </section>
 
     <section class="card m-block">

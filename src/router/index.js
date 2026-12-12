@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory } from "vue-router";
 import { useAuthStore } from "../stores/auth";
+import { useMock } from "../api";
 
 /* 学生端 · 初心堂 */
 const chuxintangRoutes = [
@@ -20,7 +21,9 @@ const chuxintangRoutes = [
 
 const routes = [
   { path: "/login", component: () => import("../pages/auth/Login.vue"), meta: { guest: true } },
-  { path: "/invite", component: () => import("../pages/auth/Invite.vue"), meta: { guest: true } },
+  useMock
+    ? { path: "/invite", component: () => import("../pages/auth/Invite.vue"), meta: { guest: true } }
+    : { path: "/invite", redirect: "/login" },
   {
     path: "/student",
     component: () => import("../layouts/AppShell.vue"),
@@ -79,9 +82,9 @@ const router = createRouter({
   routes,
 });
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const auth = useAuthStore();
-  if (!auth.user) auth.restore();
+  if (!auth.user) await auth.restore();
 
   const isGuest = to.matched.some((r) => r.meta.guest);
   if (!auth.user && !isGuest) return { path: "/login", query: { redirect: to.fullPath } };
@@ -89,6 +92,7 @@ router.beforeEach((to) => {
     if (isGuest) return auth.homePath();
     /* 正式学员待审核：只能停留在等待审核页 */
     if (auth.isPending() && to.path !== "/student/pending") return "/student/pending";
+    if (!auth.isPending() && to.path === "/student/pending") return auth.homePath();
     const required = to.matched.find((r) => r.meta.role)?.meta.role;
     if (required && auth.role !== required && !(required === "admin" && auth.role === "super_admin")) {
       return auth.homePath();

@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted } from "vue";
 import { ElMessage } from "element-plus";
-import { api } from "../../api";
+import { api, useMock } from "../../api";
 
 import { MagnifyingGlass, Plus, LinkSimple, PlayCircle } from "@/icons";
 
@@ -38,7 +38,12 @@ async function createVideo() {
     ElMessage({ message: "标题、模块与链接为必填", type: "warning" });
     return;
   }
-  await api.saveVideo({ ...form.value, status: "有效" });
+  try {
+    await api.saveVideo({ ...form.value, status: "有效" });
+  } catch (error) {
+    ElMessage.error(error.message);
+    return;
+  }
   videos.value = await api.getVideos();
   drawer.value = false;
   form.value = { title: "", module: "", level: "必看", time: "", url: "" };
@@ -73,7 +78,7 @@ async function bulkCheckLinks() {
           <router-link to="/admin/modules">模块配置</router-link>
         </div>
         <button class="btn" @click="drawer = true"><Plus :size="15" />新增视频</button>
-        <button class="btn ghost" @click="bulkCheckLinks"><LinkSimple :size="15" />批量检测链接</button>
+        <button v-if="useMock" class="btn ghost" @click="bulkCheckLinks"><LinkSimple :size="15" />批量检测链接</button>
       </div>
       <div class="table-filters">
         <label><MagnifyingGlass :size="15" /><input placeholder="搜索视频标题、所属模块" /></label>

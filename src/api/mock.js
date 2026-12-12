@@ -4,9 +4,9 @@
    接入 Supabase 后整体替换为 api/supabase.js
    ============================================================ */
 
-import { layer1Modules, moduleDemoContent, moduleBrief, layer2Groups, layer2Modules, layer3Directions, trustTopics } from "../data/modules";
+import { layer1Modules, layer2Groups, layer2Modules, layer3Directions, trustTopics, withVideos } from "../data/modules";
 import { scientists, personLibrary } from "../data/people";
-import { videoLibrary, BILIBILI_LIBRARY } from "../data/videos";
+import { videoLibrary } from "../data/videos";
 import { projects, graduation } from "../data/projects";
 import { voices, members, alumni, reviewQueue, studentCognitiveProfiles } from "../data/community";
 import { cognitiveAxes } from "../data/chuxintang";
@@ -232,21 +232,6 @@ export async function savePerson(person) {
   return person;
 }
 
-/* 模块详情：模块自带 detail 优先（第2层已配六段内容），
-   否则用演示内容（科技论文绘图）或通用空壳，再按模块用 B 站视频库填充 */
-function withVideos(m) {
-  const detail = m.detail || (m.id === "paper-figure" ? moduleDemoContent : moduleBrief(m));
-  const lib = BILIBILI_LIBRARY[m.id];
-  if (!lib) return { ...m, detail };
-  const libVideos = {
-    must: lib.filter((v) => v.level === "必看").map(({ level: _l, ...rest }) => rest),
-    optional: lib.filter((v) => v.level === "需要时再看").map(({ level: _l, ...rest }) => rest),
-  };
-  // 自带视频保留（如科技论文绘图），否则用 B 站库
-  const videos = detail.videos.must.length ? detail.videos : libVideos;
-  return { ...m, detail: { ...detail, videos } };
-}
-
 export async function getModules() {
   await delay(200);
   return layer1Modules.map(withVideos);
@@ -308,6 +293,9 @@ export async function updateGraduation(patch) {
   await delay(200);
   db.graduation = { ...db.graduation, ...patch };
   return db.graduation;
+}
+export async function appendGraduationLog(_projectId, entry) {
+  return updateGraduation({ experimentLogs: [...db.graduation.experimentLogs, entry] });
 }
 export async function linkDeliverable(directionId) {
   await delay(300);

@@ -14,7 +14,6 @@ const sealing = ref(false);
 
 async function load() {
   archive.value = await api.getArchive();
-  if (archive.value) content.value = archive.value.content;
 }
 onMounted(load);
 
@@ -24,9 +23,15 @@ async function seal() {
     return;
   }
   sealing.value = true;
-  archive.value = await api.sealArchive({ content: content.value.trim() });
-  sealing.value = false;
-  ElMessage({ message: "初心已封存。四年后，我们在这里等你回来。", type: "success" });
+  try {
+    archive.value = await api.sealArchive({ content: content.value.trim() });
+    content.value = "";
+    ElMessage({ message: "初心已封存。四年后，我们在这里等你回来。", type: "success" });
+  } catch (error) {
+    ElMessage.error(error.message);
+  } finally {
+    sealing.value = false;
+  }
 }
 </script>
 
@@ -55,10 +60,10 @@ async function seal() {
       <h2>初心已封存</h2>
       <dl>
         <div><dt>封存时间</dt><dd>{{ archive.sealedAt }}</dd></div>
-        <div><dt>归还时间</dt><dd>毕业时（不早于四年后）</dd></div>
+        <div><dt>归还时间</dt><dd>{{ archive.availableAt || "毕业时（不早于四年后）" }}</dd></div>
       </dl>
-      <p class="oa-preview">{{ archive.content }}</p>
-      <p class="oa-note">档案已封存，仅你本人与系统可见，不参与任何比较。</p>
+      <p v-if="archive.content" class="oa-preview">{{ archive.content }}</p>
+      <p v-else class="oa-note">档案已封存，归还前不展示正文。</p>
     </div>
   </div>
 </template>

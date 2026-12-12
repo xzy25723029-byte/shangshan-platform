@@ -2,7 +2,7 @@
 import { ref, onMounted, computed } from "vue";
 import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
-import { api } from "../../../api";
+import { api, useMock } from "../../../api";
 import SectionTitle from "../../../components/common/SectionTitle.vue";
 import FileUploadBox from "../../../components/common/FileUploadBox.vue";
 import { graduationSections } from "../../../data/projects";
@@ -13,9 +13,11 @@ import { ArrowLeft, ArrowRight } from "@/icons";
 
 const route = useRoute();
 const g = ref(null);
+const loaded = ref(false);
 
 onMounted(async () => {
   g.value = await api.getGraduation();
+  loaded.value = true;
 });
 
 const sectionId = computed(() => route.params.section || "overview");
@@ -32,18 +34,23 @@ async function addCard() {
     ElMessage({ message: "先写一句记录", type: "warning" });
     return;
   }
-  g.value = await api.updateGraduation({
-    experimentLogs: [
-      ...(g.value.experimentLogs || []),
-      { date: new Date().toISOString().slice(0, 10), type: cardType.value === "顺利" ? "实验" : "异常", content: cardPoints.value.trim() },
-    ],
-  });
+  try {
+    g.value = await api.appendGraduationLog(g.value.id, {
+      date: new Date().toISOString().slice(0, 10),
+      type: cardType.value === "顺利" ? "实验" : cardType.value,
+      content: cardPoints.value.trim(),
+    });
+  } catch (error) {
+    ElMessage.error(error.message);
+    return;
+  }
   cardPoints.value = "";
   ElMessage({ message: "已记录（卡点与顺利记录同样式，不催促、不警告）", type: "success" });
 }
 </script>
 
 <template>
+  <p v-if="loaded && !g" class="card">尚未建立毕业设计，请联系导师或平台管理员建档。</p>
   <div v-if="g" class="gd-section-page">
     <div class="page-banner">
       <div>
@@ -53,8 +60,13 @@ async function addCard() {
       <router-link class="btn ghost" to="/student/graduation">‹ 毕设总览</router-link>
     </div>
 
+    <div v-if="!useMock && sectionId !== 'experiment'" class="card gd-block">
+      <h3>{{ g.title }}</h3>
+      <p>当前阶段 · {{ g.stage }}</p>
+      <p>本阶段的材料编辑尚未开启。</p>
+    </div>
     <!-- 选题与调研 -->
-    <template v-if="sectionId === 'topic'">
+    <template v-else-if="sectionId === 'topic'">
       <div class="card gd-block">
         <SectionTitle title="选题来源" />
         <p>选题来源：{{ g.topic.source }}</p>
@@ -102,7 +114,7 @@ async function addCard() {
         </div>
       </div>
       <div class="gd-logs">
-        <article v-for="log in g.experimentLogs" :key="log.date + log.content" class="card gd-log">
+        <article v-for="log in g.experimentLogs" :key="log.id || log.date + log.content" class="card gd-log">
           <header>
             <b>{{ log.date }}</b>
             <span class="pill">{{ log.type }}</span>
