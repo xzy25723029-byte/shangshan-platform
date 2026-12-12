@@ -12,7 +12,7 @@
 select to_regclass('public.profiles') as profiles,
        exists (select 1 from information_schema.columns where table_schema='public'
                and table_name='profiles' and column_name='status') as has_review_status,
-       to_regprocedure('app_private.register_student()') as signup_trigger_function,
+       to_regprocedure('app_private.register_account()') as signup_trigger_function,
        to_regclass('public.graduation_logs') as graduation_logs;
 ~~~
 
@@ -20,9 +20,9 @@ select to_regclass('public.profiles') as profiles,
 
 | 当前情况 | 操作 |
 |---|---|
-| 全新空项目 | 运行 `outputs/supabase-install.sql`，包含 0001 至 0007 |
-| 确认已完整执行原仓库的 0001 至 0004，有审核列，尚无新注册触发器 | 备份后运行 `outputs/supabase-upgrade-0004.sql`，只包含 0005 至 0007 |
-| 已执行 0007 | 跳过建库和升级，直接配置账号 |
+| 全新空项目 | 运行 `outputs/supabase-install.sql`，包含全部迁移 |
+| 确认已完整执行原仓库的 0001 至 0004，有审核列，尚无新注册触发器 | 备份后运行 `outputs/supabase-upgrade-0004.sql`，从 0005 起升级 |
+| 已执行 0007 | 按顺序应用 0007 之后缺少的迁移，包括 `20261213010000_account_type_signup.sql`。生产环境使用自动发布工作流 |
 | 其他状态、同名表或自定义策略 | 先对照 `supabase/migrations/` 确认已经执行的版本和差异，避免重放。若使用 Supabase CLI 管理历史，沿用 CLI 按序应用缺失的迁移 |
 
 **已有系统升级前**，先停用旧版 `validate-invite` 或替换为仓库中的兼容版本，避免旧函数继续使用后台权限直接建档。新版前端直接调用 Auth，新项目不需要部署此函数。不要重跑 0004，它会把所有待处理账号设为通过。升级会让未使用的四个演示码过期，不会撤销旧账号，建议核对已有工作人员和导师关系。
@@ -50,8 +50,8 @@ alter table public.deliverables validate constraint deliverable_innovation_fk;
 ## 2. 设置 Auth 和管理账号
 
 1. 开启 Email 登录、允许新用户注册，建议保留邮箱确认。将 Auth 的 Site URL 设为实际站点根地址，本地开发可使用 `http://127.0.0.1:4173`。确认邮件会跳转到配置的站点。[Supabase 邮箱登录指南](https://supabase.com/docs/guides/auth/passwords)
-2. 在 **Authentication → Users** 创建首位管理账号，确认该邮箱归属，复制用户 UID。在 SQL Editor 打开[工作人员建档脚本](../supabase/operations/provision_staff.sql)，替换 UID、姓名，角色保留 `super_admin`。返回一行表示成功。导师和内容管理员分别用 `mentor` 和 `admin` 独立建档。
-3. 运行[发放学生邀请码](../supabase/operations/create_student_invites.sql)。默认生成一个七天有效的随机码，需要多人时修改脚本中的数量。每人一码，单独发送。学生在网页注册时核销，注册成功后静待人工审核。若已核销但没有收到确认邮件，请先检查 Auth 用户和邮件投递情况。
+2. 在 **Authentication → Users** 创建首位管理账号，确认该邮箱归属，复制用户 UID。在 SQL Editor 打开[工作人员建档脚本](../supabase/operations/provision_staff.sql)，替换 UID、姓名，角色保留 `super_admin`。返回一行表示成功。内容管理员用 `admin` 独立建档。
+3. 学生和导师在注册页选账号类型，填写姓名、邮箱和密码，提交后按邮件指引确认邮箱。无需发放邀请码。对外发送确认信前，请配置[自定义 SMTP](https://supabase.com/docs/guides/auth/auth-smtp)，默认邮件服务仅面向项目团队成员。已注册但未确认时，可在邮箱登录后按提示重新发送确认信。
 4. 在 Data API 设置中确认应用能访问 `public`，保持 `app_private` 未公开。不要给匿名用户开表权限。应用通过触发器创建注册档案，触发器失败会回滚对应注册。[Supabase 用户管理指南](https://supabase.com/docs/guides/auth/managing-user-data)
 
 ## 3. 配置前端和云端托管
@@ -70,7 +70,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_替换为项目公开密钥
 
 ## 4. 审核和关联导师
 
-学生完成注册与邮箱确认后，管理员在 **用户与角色** 页面通过学生申请。学生刷新或重新登录即可进入。主导师由数据库管理人员绑定，下面的 UID 都要替换为 Auth 中的实际值。成功时应返回一行。
+管理员在 **用户与角色** 页面核实姓名、邮箱和申请类型。内容管理员和平台管理员可审核学生，只有平台管理员可审核导师。申请人完成邮箱确认并通过人工审核后，刷新待审核页或重新登录即可进入。主导师由数据库管理人员绑定，下面的 UID 都要替换为 Auth 中的实际值。成功时应返回一行。
 
 ~~~sql
 update public.profiles as s set mentor_id = m.id
@@ -102,5 +102,5 @@ returning id;
 - **云端连通性**　配置好公开密钥后运行 `npm run db:ping`。它按生产构建的环境变量检查 Auth、各表的匿名访问限制和本地 CLI 的项目指向，不创建账号、不查询业务行、不写入数据。若前端与 CLI 指向不同项目，请先核实目标，暂勿使用 `supabase db push`。
 - **本地检查**　`npm run db:check` 使用临时 PGlite 数据库模拟 Auth 表、UID 和数据库角色，验证新装、升级和访问控制。该命令不会连接真实 Supabase，也不验证邮件送达或托管网关。
 - **实际站点**　用不同浏览器会话分别登录学生、导师和管理员。确认待审核学生无法进入课程，通过后提交一篇札记，导师填写批语，学生刷新后应读到原文、结论和反馈。另一名学生不应看到这篇札记。
-- **排查**　注册提示数据库错误时，检查邀请码是否为未过期、未使用的学生码，再查 Auth 与 Postgres 日志。导师列表为空时，核对 `mentor_id` 和双方的审核状态。如果出现 `42501`，核对迁移版本、登录身份与授权，保持 RLS 开启。
+- **排查**　注册建档失败时核实新版迁移和 `shangshan_register_account` 触发器，再查 Auth 与 Postgres 日志。旧页面仍索要邀请码时请刷新缓存。邮件未送达时检查 SMTP、发送限额和收件箱，确认链接跳转异常时检查 Site URL。导师列表为空时核对 `mentor_id` 和双方审核状态。如果出现 `42501`，核对迁移版本、登录身份与授权，保持 RLS 开启。
 - **后续能力**　现阶段不需要部署 `ai-mentor` 和 `storage-signed`。文件上传尚未开放，文件元数据、私有对象、上传完成校验与授权下载需要单独联调。

@@ -62,6 +62,31 @@ async function check(db) {
   `);
   const signup = (uid, code) => `insert into auth.users(id,email,raw_user_meta_data)
     values ('${uid}', '${uid}@example.org', '{"invite_code":"${code}","role":"super_admin","status":"approved"}')`;
+  const [studentRequest, mentorRequest, deniedMentor, invalidRequest] = [10,11,12,13].map(id);
+  const apply = (uid, account_type, options = {}, email = uid + "@example.org") => `
+    insert into auth.users(id,email,raw_user_meta_data) values ('${uid}', '${email}', '${JSON.stringify({
+      account_type, role: "super_admin", status: "approved", mentor_id: mentor, username: "forged", ...options,
+    })}')`;
+  for (const accountType of ["admin", "super_admin", "teacher", "", null, ["mentor"]]) {
+    await denied(apply(invalidRequest, accountType), "22023");
+  }
+  await denied(apply(invalidRequest, "student", {}, " "), "22023");
+  await denied(apply(invalidRequest, "mentor", { invite_code: "TEST-ONCE" }), "22023");
+  await equal(`select count(*)::int from auth.users where id='${invalidRequest}'`, 0);
+  await equal("select count(*)::int from invitations where code='TEST-ONCE' and used_by is null", 1);
+  await exec(apply(studentRequest, "student", { real_name: "  新同学  " }, "STUDENT@example.org"));
+  await exec(apply(mentorRequest, "mentor", {}, "Mentor@example.org"));
+  await exec(apply(deniedMentor, "mentor"));
+  await equal(`select role::text||':'||status||':'||real_name||':'||username from profiles
+    where id='${studentRequest}' and mentor_id is null and invited_code is null`, "student:pending:新同学:student@example.org");
+  await exec(`update auth.users set raw_user_meta_data='{"account_type":"super_admin","status":"approved"}'
+    where id='${mentorRequest}'`);
+  await equal(`select role::text||':'||status||':'||real_name||':'||username from profiles
+    where id='${mentorRequest}' and mentor_id is null and invited_code is null`, "mentor:pending:mentor:mentor@example.org");
+  await equal("select has_function_privilege('authenticated','app_private.register_account()','execute')", false);
+  await equal("select has_function_privilege('anon','app_private.register_account()','execute')", false);
+
+  // 尚未升级的客户端仍能使用有效的旧学生码。
   for (const code of ["STU2026","SUP2026","EXPIRED","STAFF","NONE"]) await denied(signup(pending, code), "P0001");
   await exec(signup(pending, " test-once "));
   await denied(signup(id(99), "TEST-ONCE"), "P0001");
@@ -72,7 +97,7 @@ async function check(db) {
   await denied("select * from invitations");
   await denied("select * from profiles");
   await denied("select * from my_origin_archive()");
-  for (const uid of [unregistered, pending, rejected]) {
+  for (const uid of [unregistered, pending, rejected, studentRequest, mentorRequest]) {
     await as(uid);
     await equal("select count(*)::int from modules", 0);
     await equal("select count(*)::int from profiles", uid === unregistered ? 0 : 1);
@@ -83,11 +108,34 @@ async function check(db) {
   await as(admin);
   await equal(`select role::text||':'||status from profiles where id='${pending}'`, "student:pending");
   await denied("update profiles set role='mentor'");
+  const review = (uid, status) => `with changed as (update profiles set status='${status}' where id='${uid}'
+    returning id) select count(*)::int from changed`;
+  await equal("select count(*)::int from profiles where role='mentor'", 0);
+  await equal(review(mentorRequest, "approved"), 0);
+  await equal(review(deniedMentor, "rejected"), 0);
+  await equal(review(studentRequest, "approved"), 1);
   await equal(`with changed as (update profiles set status='approved' where id='${pending}' returning id)
     select count(*)::int from changed`, 1);
   await equal("select count(*)::int from audit_logs", 0);
+  await as(mentor);
+  await equal(review(mentorRequest, "approved"), 0);
   await as(platform);
   await equal(`select actor_id from audit_logs where entity_id='${pending}'`, admin);
+  await equal("select count(*)::int from profiles where role='mentor' and status='pending'", 2);
+  await denied("update profiles set role='admin'");
+  await equal(review(mentorRequest, "approved"), 1);
+  await equal(review(deniedMentor, "rejected"), 1);
+  await equal(review(deniedMentor, "approved"), 0);
+  await equal(review(mentorRequest, "rejected"), 0);
+  await equal(`select actor_id from audit_logs where entity_id='${mentorRequest}'`, platform);
+  await as(deniedMentor);
+  await equal("select count(*)::int from modules", 0);
+  await equal("select app_private.auth_role()", null);
+  await as(mentorRequest);
+  await equal("select app_private.auth_role()", "mentor");
+  await equal("select count(*)::int from profiles", 1);
+  await as(studentRequest);
+  await equal("select app_private.auth_role()", "student");
   await as(pending);
   await equal("select count(*)::int from modules", 30);
   await as(student);

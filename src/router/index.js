@@ -21,6 +21,8 @@ const chuxintangRoutes = [
 
 const routes = [
   { path: "/login", component: () => import("../pages/auth/Login.vue"), meta: { guest: true } },
+  // 兼容原有链接，师生待审核时均不挂载业务导航。
+  { path: "/student/pending", component: () => import("../pages/student/PendingReview.vue"), meta: { title: "等待审核" } },
   useMock
     ? { path: "/invite", component: () => import("../pages/auth/Invite.vue"), meta: { guest: true } }
     : { path: "/invite", redirect: "/login" },
@@ -45,7 +47,6 @@ const routes = [
       { path: "alumni", component: () => import("../pages/student/Alumni.vue"), meta: { title: "师兄师姐 · 传承" } },
       { path: "members", component: () => import("../pages/student/Members.vue"), meta: { title: "成员名录" } },
       { path: "ai-settings", component: () => import("../pages/student/AISettings.vue"), meta: { title: "AI 导师设置" } },
-      { path: "pending", component: () => import("../pages/student/PendingReview.vue"), meta: { title: "等待审核" } },
       { path: ":any(.*)", component: () => import("../pages/ComingSoon.vue") },
     ],
   },
@@ -90,9 +91,8 @@ router.beforeEach(async (to) => {
   if (!auth.user && !isGuest) return { path: "/login", query: { redirect: to.fullPath } };
   if (auth.user) {
     if (isGuest) return auth.homePath();
-    /* 正式学员待审核：只能停留在等待审核页 */
-    if (auth.isPending() && to.path !== "/student/pending") return "/student/pending";
-    if (!auth.isPending() && to.path === "/student/pending") return auth.homePath();
+    if (auth.isPending()) return to.path === "/student/pending" ? true : "/student/pending";
+    if (to.path === "/student/pending") return auth.homePath();
     const required = to.matched.find((r) => r.meta.role)?.meta.role;
     if (required && auth.role !== required && !(required === "admin" && auth.role === "super_admin")) {
       return auth.homePath();
