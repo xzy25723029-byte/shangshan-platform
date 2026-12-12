@@ -25,7 +25,17 @@ export function verifyFiles() {
 
 export function verifySchema(rows) {
   const signatures = Object.fromEntries(rows.filter(r => r.k !== "history").map(r => [r.k, r.signature]));
-  assert.deepEqual(signatures, baseline.schema, "现有库与 0007 结构不一致，停止补登记");
+  const differences = Object.keys(baseline.schema).filter(k => signatures[k] !== baseline.schema[k]);
+  assert.deepEqual(signatures, baseline.schema, "云端与 0007 不一致，停止补登记 " + differences.join(", "));
+}
+
+// CLI 为远端结果附带目标元数据。本地连接和托管查询的 JSON 层次不同。
+export function queryRows(response) {
+  if (response.target) assert.equal(response.target.project_ref, ref);
+  const result = response.result ?? response.data ?? response;
+  const rows = result.rows ?? result;
+  if (!Array.isArray(rows)) throw new Error("无法识别查询结构 " + Object.keys(response).join(","));
+  return rows;
 }
 
 export function verifyHistory(rows, local = files) {
@@ -47,7 +57,7 @@ export function verifyPlan(plan, pending) {
 function cli(...args) {
   const bin = fileURLToPath(new URL("../node_modules/supabase/dist/supabase.js", import.meta.url));
   const stdout = execFileSync(process.execPath, [bin, ...args, "--remote=" + ref, "--output-format", "json"], {
-    encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], windowsHide: true,
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
   });
   return JSON.parse(stdout);
 }
@@ -73,7 +83,7 @@ export function run(mode, invoke = cli) {
   if (mode === "baseline") {
     assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch");
     assert.deepEqual(registered, [], "已有迁移记录，禁止重复补登记");
-    const {rows} = invoke("db", "query", "--read-only", "--file", "supabase/operations/audit_baseline.sql");
+    const rows = queryRows(invoke("db", "query", "--read-only", "--file", "supabase/operations/audit_baseline.sql"));
     verifySchema(rows);
     const result = invoke("migration", "repair", ...first.map(versionOf), "--status", "applied", "--yes");
     assert.deepEqual(result.versions, first.map(versionOf));
@@ -81,8 +91,8 @@ export function run(mode, invoke = cli) {
     console.log("基线版本登记完成，未执行历史 SQL");
   }
   function pending() {
-    const {rows} = invoke("db", "query", "--read-only",
-      "select version, name from supabase_migrations.schema_migrations order by version");
+    const rows = queryRows(invoke("db", "query", "--read-only",
+      "select version, name from supabase_migrations.schema_migrations order by version"));
     const next = verifyHistory(rows);
     verifyPlan(invoke("db", "push", "--dry-run"), next);
     console.log("待执行迁移", next.join(", ") || "无");

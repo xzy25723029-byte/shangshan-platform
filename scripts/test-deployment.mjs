@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { files } from "./database.mjs";
-import { ref, baseline, verifyFiles, verifySchema, verifyHistory, verifyPlan } from "./deploy-database.mjs";
+import { ref, baseline, verifyFiles, verifySchema, verifyHistory, verifyPlan, queryRows } from "./deploy-database.mjs";
 import { edgeone } from "./deploy-edgeone.mjs";
 
 const rows = Object.keys(baseline.migrations).map(file => ({
@@ -9,6 +9,14 @@ const rows = Object.keys(baseline.migrations).map(file => ({
 }));
 const extra = "20261212120000_test.sql";
 const fixture = [...files.slice(0, 7), extra];
+
+test("识别直连与托管查询结果，并拒绝未知目标和数据结构", () => {
+  for (const result of [{rows}, rows, {target:{project_ref:ref},result:{rows}}, {data:rows}]) {
+    assert.deepEqual(queryRows(result), rows);
+  }
+  assert.throws(() => queryRows({target:{project_ref:"other"},rows}));
+  assert.throws(() => queryRows({warning:"unexpected"}));
+});
 
 test("历史迁移不可修改，空库和不一致的版本都不能推送", () => {
   verifyFiles();
