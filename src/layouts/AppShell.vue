@@ -1,8 +1,10 @@
 <script setup>
-import { ref, computed, watch } from "vue";
-import { useRoute } from "vue-router";
+import { ref, computed, watch, onUnmounted } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth";
-import { studentNav, mentorNav, adminNav } from "../router/nav";
+import { studentNav, mentorNav } from "../router/nav";
+import { useRegistrationStore } from "../stores/registrations";
+import { useAppStore } from "../stores/app";
 import SidebarNav from "./SidebarNav.vue";
 import TopbarSearch from "./TopbarSearch.vue";
 import AIMentorDock from "./AIMentorDock.vue";
@@ -10,12 +12,43 @@ import { ListBullets } from "@/icons";
 
 const auth = useAuthStore();
 const route = useRoute();
+const router = useRouter();
 
+const registrations = useRegistrationStore();
+const app = useAppStore();
 const nav = computed(() => {
-  if (auth.isMentor) return mentorNav;
-  if (auth.canManageContent) return adminNav;
-  return studentNav;
+  if (!auth.isMentor) return studentNav;
+  return mentorNav.filter(item => !item.platformOnly || auth.canManagePlatform).map(item =>
+    item.to === "/mentor/registrations" ? { ...item, count: registrations.pendingCount } : item);
 });
+
+function refreshAccounts() {
+  if (auth.isMentor) registrations.refresh(!!route.meta.directory);
+}
+
+async function syncAccounts(event) {
+  if (event.type === "storage" && event.key !== "ss_formal_users") return;
+  if (!auth.isMentor) return;
+  await auth.refreshAccess();
+  if (!auth.isMentor || (route.meta.platformOnly && !auth.canManagePlatform)) {
+    registrations.clear();
+    await router.replace(auth.user ? auth.homePath() : "/login");
+    return;
+  }
+  refreshAccounts();
+}
+
+if (auth.isMentor) {
+  watch(() => route.path, refreshAccounts, { immediate: true });
+  window.addEventListener("focus", syncAccounts);
+  window.addEventListener("storage", syncAccounts);
+  onUnmounted(() => {
+    window.removeEventListener("focus", syncAccounts);
+    window.removeEventListener("storage", syncAccounts);
+    registrations.clear();
+    app.wecomOpen = false;
+  });
+}
 
 const isStudent = computed(() => auth.isStudent);
 
@@ -31,11 +64,11 @@ watch(() => route.fullPath, () => { navOpen.value = false; });
     </button>
 
     <aside class="sidebar" :class="{ open: navOpen }">
-      <router-link class="brand" to="/student/home">
+      <router-link class="brand" :to="auth.homePath()">
         <img src="/assets/brand-mark.png" alt="上善若水品牌图形" />
         <div><strong>上善若水</strong><span>本科生科研素养实训平台</span></div>
       </router-link>
-      <SidebarNav :items="nav" />
+      <SidebarNav :items="nav" @wecom="navOpen = false; app.wecomOpen = true" />
       <div v-if="isStudent" class="sensor-card">
         <div class="sensor-head"><strong>流域水质实时监测</strong><span>全部流域</span></div>
         <div class="sensor-main"><span>川渝水</span><b>68.5%</b></div>
@@ -48,9 +81,8 @@ watch(() => route.fullPath, () => { navOpen.value = false; });
         <small>数据来源：校内河流生态监测平台<br />更新于 10:30</small>
       </div>
       <div v-else class="sensor-card">
-        <div class="sensor-head"><strong>{{ auth.isMentor ? "点将台 · 导师端" : "内容管理后台" }}</strong><span>{{ auth.user?.grade }}</span></div>
-        <div class="sensor-main"><span>当前角色</span><b>{{ auth.role === "super_admin" ? "平台管理员" : auth.role === "mentor" ? "导师" : "管理员" }}</b></div>
-        <small>认知侧写仅供教学参考<br />不构成评价，不得作为筛选依据</small>
+        <div class="sensor-head"><strong>导师工作台</strong><span v-if="auth.canManagePlatform">{{ auth.isPlatformOwner ? "平台负责人" : "平台管理" }}</span></div>
+        <small>{{ auth.user?.name }} · {{ auth.canManagePlatform ? "全平台账号管理" : "指导学生管理" }}</small>
       </div>
     </aside>
 
@@ -67,6 +99,12 @@ watch(() => route.fullPath, () => { navOpen.value = false; });
 </template>
 
 <style scoped>
+.sidebar { overflow-y: auto; }
+.sensor-card { flex-shrink: 0; }
+.sidebar nav { padding-bottom: 18px; }
+@media (min-width: 901px) and (max-width: 1300px) {
+  .app-shell { grid-template-columns: 200px minmax(0, 1fr); }
+}
 .sensor-chart {
   width: 100%;
   height: 48px;

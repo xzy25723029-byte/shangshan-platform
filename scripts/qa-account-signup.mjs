@@ -20,12 +20,14 @@ const server = await createServer({
 async function checkSignup(browser, origin, role) {
   const mentor = role === "mentor";
   const name = mentor ? "测试导师" : "测试学生";
+  const advisor = { id: randomUUID(), real_name: "测试指导教师" };
   const email = role + "@example.invalid";
   const password = "Test-" + randomUUID();
   const user = { id: randomUUID(), email, identities: [{ provider: "email" }] };
   const session = { user, token_type: "bearer", access_token: "test-session", refresh_token: "test-refresh", expires_in: 3600 };
   const profile = {
     id: user.id, username: email, real_name: name, role, status: "pending", created_at: new Date().toISOString(),
+    mentor_id: mentor ? null : advisor.id, can_manage_platform: false,
   };
   const context = await browser.newContext({
     serviceWorkers: "block",
@@ -41,12 +43,22 @@ async function checkSignup(browser, origin, role) {
   let logins = 0;
   const resends = [];
   let profileReads = 0;
+  let mentorReads = 0;
+  let pendingReads = 0;
   await context.route("**/*", route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) {
       errors.push("拦截意外外部请求 " + url.host);
       return route.abort();
+    }
+    if (url.pathname === "/rest/v1/rpc/list_registration_mentors") {
+      mentorReads++;
+      if (!mentor && mentorReads === 1) return route.fulfill({ status: 400, json: { message: "test error" } });
+      return route.fulfill({ json: !mentor && mentorReads === 2 ? [] : [advisor] });
+    }
+    if (["/auth/v1/signup", "/auth/v1/resend"].includes(url.pathname) && request.method() === "POST") {
+      if (url.searchParams.get("redirect_to") !== origin + "/") errors.push("邮箱确认未回到当前站点根路径");
     }
     if (url.pathname === "/auth/v1/signup" && request.method() === "POST") {
       const { email, data } = request.postDataJSON();
@@ -69,8 +81,32 @@ async function checkSignup(browser, origin, role) {
       return route.fulfill({ json: {} });
     }
     if (url.pathname === "/auth/v1/user" && request.method() === "GET") return route.fulfill({ json: user });
+    // 腾讯云工作台在导师获批后独立读取本周统计，未获批时不得读取教学数据。
+    if (mentor && profile.status === "approved" && /^\/rest\/v1\/(submissions|thought_notes|mentor_skill_grants)$/.test(url.pathname)) {
+      const selection = url.searchParams.get("select");
+      if (request.method() === "HEAD" && selection === "id") {
+        return route.fulfill({ headers: { "Content-Range": "*/0" } });
+      }
+      if (request.method() === "GET" && selection === "student_id" && url.searchParams.has("created_at")) {
+        return route.fulfill({ json: [] });
+      }
+    }
+    if (url.pathname === "/rest/v1/profiles" && request.method() === "HEAD") {
+      const query = url.searchParams;
+      if (!mentor || profile.status !== "approved") errors.push("未审核导师或学生读取了审核数量");
+      if (query.get("select") !== "id" || query.get("role") !== "in.(student,mentor)" || query.get("status") !== "eq.pending") {
+        errors.push("工作台审核计数过滤条件错误");
+      }
+      pendingReads++;
+      return route.fulfill({ headers: { "Content-Range": "*/1" } });
+    }
     if (url.pathname === "/rest/v1/profiles" && request.method() === "GET") {
       if (url.searchParams.get("id") !== "eq." + user.id) errors.push("读取了其他用户的档案");
+      const columns = (url.searchParams.get("select") || "").split(",");
+      if (!columns.includes("mentor_id") || !columns.includes("can_manage_platform") || !columns.includes("is_platform_owner")) {
+        errors.push("档案未读取导师关系或平台权限");
+      }
+      if (columns.includes("*") || columns.some(field => field.startsWith("wecom_"))) errors.push("档案读取了额外字段");
       profileReads++;
       return route.fulfill({ json: [profile] });
     }
@@ -93,7 +129,23 @@ async function checkSignup(browser, origin, role) {
     assert.doesNotMatch(await page.locator("body").innerText(), /邀请码/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
     assert.deepEqual((await types.evaluateAll(items => items.map(item => item.value))).sort(), ["mentor", "student"]);
+    const picker = form.getByRole("combobox", { name: /指导导师/ });
+    if (!mentor) {
+      // 名单请求失败或为空时禁止提交，重试成功后也需要学生主动选择。
+      for (const problem of [/无法获取导师/, /暂无可选导师/]) {
+        const alert = form.getByRole("alert").filter({ hasText: problem });
+        await alert.waitFor();
+        assert.ok(await picker.isDisabled());
+        assert.ok(await submit.isDisabled());
+        await alert.getByRole("button", { name: "重试" }).click();
+      }
+    }
+    await picker.locator("option").filter({ hasText: advisor.real_name }).waitFor({ state: "attached" });
+    assert.ok(await submit.isDisabled());
+    await picker.selectOption(advisor.id);
+    // 即使之前选择过指导导师，切换为导师申请时也不能携带该值。
     await form.locator('input[name="account-type"][value="' + role + '"]').check();
+    if (mentor) assert.equal(await picker.count(), 0);
     await form.getByLabel(/姓名/).fill(name);
     await form.locator('input[type="email"]').fill(email);
     for (const { expected } of failures) {
@@ -135,7 +187,9 @@ async function checkSignup(browser, origin, role) {
     assert.equal(logins, mentor ? 0 : 2);
     assert.equal(signups.length, failures.length + 1);
     for (const signup of signups) {
-      assert.deepEqual(signup, { email, data: { real_name: name, account_type: role } });
+      const data = { real_name: name, account_type: role };
+      if (!mentor) data.mentor_id = advisor.id;
+      assert.deepEqual(signup, { email, data });
     }
     assert.ok(profileReads >= 1);
     await page.reload();
@@ -145,6 +199,19 @@ async function checkSignup(browser, origin, role) {
     await page.goto(origin + (mentor ? "/#/mentor/week" : "/#/student/home"));
     await page.waitForURL(pending);
     await page.getByRole("heading", { name: /审核/ }).waitFor();
+    assert.equal(pendingReads, 0);
+    if (mentor) {
+      // 模拟另一台设备完成审核。手机导师工作台应只读审核数量，不预加载学生档案。
+      profile.status = "approved";
+      await page.getByRole("button", { name: "刷新审核状态" }).click();
+      await page.waitForURL("**/#/mentor/week");
+      await page.getByRole("link", { name: /1\s*条注册申请待审核/ }).waitFor();
+      assert.ok(pendingReads >= 1);
+      await page.getByRole("button", { name: "打开导航菜单" }).click();
+      const nav = page.locator("nav");
+      await nav.getByRole("link", { name: /注册审核/ }).filter({ hasText: "1" }).waitFor();
+      assert.equal(await nav.getByRole("link", { name: /系统管理/ }).count(), 0);
+    }
     assert.deepEqual(errors, []);
   } finally {
     await context.close();
@@ -158,7 +225,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   await checkSignup(browser, origin, "student");
   await checkSignup(browser, origin, "mentor");
-  console.log("PASS · 师生免邀请码注册、建档和邮件错误、限流、重发确认邮件、待审路由与刷新");
+  console.log("PASS · 师生免邀请码注册、导师名单失败与重试、账号切换、建档和邮件错误、限流、重发确认邮件、待审路由与刷新");
 } finally {
   await browser?.close();
   await server.close();

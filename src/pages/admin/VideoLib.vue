@@ -73,9 +73,9 @@ async function bulkCheckLinks() {
     <div class="card vl-table">
       <div class="vl-toolbar">
         <div class="tabs">
-          <router-link to="/admin/people">人物库</router-link>
+          <router-link to="/mentor/resources/people">人物库</router-link>
           <button class="active">视频资源</button>
-          <router-link to="/admin/modules">模块配置</router-link>
+          <router-link to="/mentor/resources/modules">模块配置</router-link>
         </div>
         <button class="btn" @click="drawer = true"><Plus :size="15" />新增视频</button>
         <button v-if="useMock" class="btn ghost" @click="bulkCheckLinks"><LinkSimple :size="15" />批量检测链接</button>
@@ -163,4 +163,9 @@ async function bulkCheckLinks() {
 .drawer textarea { height: 70px; resize: none; }
 .drawer-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .drawer-actions .btn { min-height: 32px; font-size: 11px; }
+@media (max-width: 960px) {
+  .vl-table { overflow-x: auto; }
+  .admin-head, .vl-toolbar { flex-wrap: wrap; gap: 6px; }
+  .vl-table table { min-width: 660px; }
+}
 </style>

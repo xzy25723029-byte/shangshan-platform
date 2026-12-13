@@ -6,7 +6,7 @@
 import { chromium } from "playwright";
 
 const BASE = "http://127.0.0.1:4173";
-const EXEC = "D:/dev/caches/playwright/chromium-1234/chrome-win64/chrome.exe";
+const EXEC = process.env.CHROMIUM_PATH || undefined;
 const results = [];
 let failures = 0;
 
@@ -193,10 +193,12 @@ await page.reload({ waitUntil: "networkidle" });
 await go("/login");
 await page.locator(".demo-item").nth(1).click();
 await page.waitForURL("**/#/mentor/week");
-check("导师登录进入点将台", page.url().includes("#/mentor/week"));
+check("导师登录进入工作台", page.url().includes("#/mentor/week"));
 
 await go("/mentor/week");
-check("导师本周状态", await page.locator("text=本周状态").count() > 0);
+check("导师工作台", await page.getByRole("heading", { name: "导师工作台" }).isVisible());
+check("普通导师可审核注册，无系统管理入口", await page.locator('nav a[href="#/mentor/registrations"]').isVisible()
+  && await page.locator('nav a[href="#/mentor/system"]').count() === 0);
 
 await go("/mentor/review");
 check("批阅工作台渲染", await page.locator(".review-item").count() >= 3);
@@ -220,21 +222,22 @@ await page.waitForTimeout(500);
 check("技能包手动授权记录", await page.locator(".sg-grants b").count() >= 1);
 
 // 导师端横向滚动
-for (const [hash] of [["/mentor/review"], ["/mentor/week"], ["/mentor/cognitive"], ["/mentor/skill-grant"]]) {
+for (const [hash] of [["/mentor/review"], ["/mentor/week"], ["/mentor/cognitive"], ["/mentor/skill-grant"], ["/mentor/students"], ["/mentor/registrations"]]) {
   const ok = await overflow(hash);
   check(`导师端无横向滚动 ${hash}`, ok);
 }
 
-/* ---------- 管理端 ---------- */
+/* ---------- 拥有平台管理权限的导师 ---------- */
 await page.evaluate(() => localStorage.clear());
 await page.reload({ waitUntil: "networkidle" });
-  await page.reload({ waitUntil: "networkidle" });
 await go("/login");
 await page.locator(".demo-item").nth(2).click();
-await page.waitForURL("**/#/admin/people");
-check("管理员登录进入内容管理", page.url().includes("#/admin/people"));
+await page.waitForURL("**/#/mentor/week");
+await page.locator('nav a[href="#/mentor/system"]').click();
+await page.waitForURL("**/#/mentor/system");
+check("导师工作台可进入系统管理", await page.getByRole("heading", { name: "系统管理" }).isVisible());
 
-await go("/admin/people");
+await go("/mentor/resources/people");
 check("人物库渲染", await page.locator("tbody tr").count() >= 3);
 await page.locator("button:has-text('新增人物')").click();
 await page.locator(".drawer input").first().fill("QA 测试人物");
@@ -246,28 +249,27 @@ await page
   .catch(() => {});
 check("人物库新增人物", await page.locator("td:has-text('QA 测试人物')").count() > 0);
 
-await go("/admin/videos");
+await go("/mentor/resources/videos");
 check("视频资源渲染", await page.locator("tbody tr").count() >= 3);
-await go("/admin/modules");
+await go("/mentor/resources/modules");
 check("模块配置渲染", await page.locator("text=结果可不可信").count() > 0);
 
-for (const [hash] of [["/admin/people"], ["/admin/videos"], ["/admin/modules"], ["/admin/cases"]]) {
+for (const [hash] of [["/mentor/resources/people"], ["/mentor/resources/videos"], ["/mentor/resources/modules"], ["/mentor/system"]]) {
   const ok = await overflow(hash);
-  check(`管理端无横向滚动 ${hash}`, ok);
+  check(`导师管理页面无横向滚动 ${hash}`, ok);
 }
 
-/* ---------- 邀请码 ---------- */
+/* ---------- 历史邀请链接不再授予身份 ---------- */
 await page.evaluate(() => localStorage.clear());
 await page.reload({ waitUntil: "networkidle" });
 await go("/invite");
-await page.locator(".demo-tips button").first().click();
-await page.locator("button:has-text('加入平台')").click();
-await page.waitForTimeout(500);
-check("邀请码加入（学生角色）", page.url().includes("#/student/home"));
+await page.waitForURL("**/#/login?mode=register");
+check("旧邀请链接进入注册页，学生须选指导导师", await page.getByRole("combobox", { name: "指导导师" }).isVisible()
+  && await page.getByRole("button", { name: "提交注册" }).isDisabled());
 
 /* ---------- 红线词扫描（全站静态扫描由 P8 脚本执行，这里查运行期 DOM） ---------- */
 const domText = await page.evaluate(() => document.body.innerText);
-check("登录后页面无禁用词", !/未解锁|通关|参考答案|未通过|一键生成|徽章|积分|排名/.test(domText));
+check("注册页面无禁用词", !/未解锁|通关|参考答案|未通过|一键生成|徽章|积分|排名/.test(domText));
 
 /* ---------- 控制台错误汇总 ---------- */
 check("全程控制台无 error/warn", errors.length === 0, errors.slice(0, 3).join(" | "));

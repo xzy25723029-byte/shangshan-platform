@@ -1,6 +1,7 @@
 <script setup>
-import { ref } from "vue";
-import { MagnifyingGlass, BookOpen, Bell, CaretDown, SignOut } from "@/icons";
+import { computed, ref } from "vue";
+import { MagnifyingGlass, BookOpen, Bell, CaretDown, SignOut, WechatLogo } from "@/icons";
+import WecomSettings from "../features/wecom/WecomSettings.vue";
 import { useAuthStore } from "../stores/auth";
 import { useAppStore } from "../stores/app";
 import { useRouter } from "vue-router";
@@ -10,6 +11,7 @@ const app = useAppStore();
 const router = useRouter();
 
 const menuVisible = ref(false);
+const canBind = computed(() => (auth.isStudent || auth.isMentor) && !auth.isPending());
 
 async function logout() {
   menuVisible.value = false;
@@ -17,27 +19,15 @@ async function logout() {
   router.push("/login");
 }
 
-const roleLabel = () => {
-  if (auth.isMentor) return "导师";
-  if (auth.role === "super_admin") return "平台管理员";
-  if (auth.role === "admin") return "内容管理员";
-  return "环境工程 2022级";
-};
+const roleLabel = () => auth.isStudent ? "学生" : auth.isPlatformOwner ? "平台负责人" : auth.canManagePlatform ? "导师 · 平台管理" : "导师";
 
 /* 资源中心快捷入口（按角色展示） */
 const resourceEntries = () => {
   if (auth.isMentor) {
     return [
-      { label: "批阅工作台", to: "/mentor/review" },
-      { label: "认知侧写查看", to: "/mentor/cognitive" },
-      { label: "技能包授权", to: "/mentor/skill-grant" },
-    ];
-  }
-  if (auth.canManageContent) {
-    return [
-      { label: "人物库", to: "/admin/people" },
-      { label: "视频资源", to: "/admin/videos" },
-      { label: "模块配置", to: "/admin/modules" },
+      { label: "人物库", to: "/mentor/resources/people" },
+      { label: "视频资源", to: "/mentor/resources/videos" },
+      { label: "模块配置", to: "/mentor/resources/modules" },
     ];
   }
   return [
@@ -67,12 +57,15 @@ const resourceEntries = () => {
           </el-dropdown-menu>
         </template>
       </el-dropdown>
-      <el-dropdown>
-        <button class="notice"><Bell :size="22" /><i /></button>
+      <el-dropdown trigger="click">
+        <button class="notice" aria-label="通知"><Bell :size="22" /><i /></button>
         <template #dropdown>
           <el-dropdown-menu class="notice-menu">
             <el-dropdown-item v-for="n in app.notices" :key="n.title" disabled>
               <div class="notice-item"><span>{{ n.title }}</span><small>{{ n.time }}</small></div>
+            </el-dropdown-item>
+            <el-dropdown-item v-if="canBind" divided @click="app.wecomOpen = true">
+              <WechatLogo :size="17" />企业微信提醒
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -93,7 +86,10 @@ const resourceEntries = () => {
           <el-dropdown-menu>
             <el-dropdown-item @click="menuVisible = false">
               <router-link v-if="auth.isStudent" to="/student/ai-settings" class="profile-link">AI 导师设置</router-link>
-              <span v-else class="profile-link">账号信息</span>
+              <router-link v-else to="/mentor/week" class="profile-link">导师工作台</router-link>
+            </el-dropdown-item>
+            <el-dropdown-item v-if="canBind" @click="app.wecomOpen = true">
+              <WechatLogo :size="17" />企业微信提醒
             </el-dropdown-item>
             <el-dropdown-item divided @click="logout"><SignOut :size="14" />退出登录</el-dropdown-item>
           </el-dropdown-menu>
@@ -101,9 +97,11 @@ const resourceEntries = () => {
       </el-dropdown>
     </div>
   </header>
+  <WecomSettings v-if="canBind" :key="auth.user.id" v-model="app.wecomOpen" />
 </template>
 
 <style scoped>
+.global-search input { min-width: 0; }
 .notice-menu { min-width: 240px; }
 .mode-tag {
   display: inline-block;

@@ -56,13 +56,17 @@ export async function scanButtonsOnPage(page) {
       // 同文本多实例：任一实例有响应即判定可用
       for (const el of cands) {
         const beforeHash = location.hash;
+        const beforeFocus = document.activeElement;
         const beforeMsgs = document.querySelectorAll(".el-message").length;
         const beforeDialogs = visibleOverlays();
         const beforeInputs = [...document.querySelectorAll("input, textarea")].map((i) => i.value);
         const mutations = await countMutations(el);
         const inputChanged = [...document.querySelectorAll("input, textarea")].some((i, idx) => i.value !== (beforeInputs[idx] || ""));
+        const focused = document.activeElement;
+        const navigated = focused !== beforeFocus && focused !== el && focused?.id &&
+          (focused.matches("summary") || focused.getAttribute("tabindex") === "-1");
         const changed =
-          mutations > 2 || location.hash !== beforeHash ||
+          mutations > 2 || location.hash !== beforeHash || navigated ||
           document.querySelectorAll(".el-message").length > beforeMsgs ||
           visibleOverlays() > beforeDialogs || inputChanged;
         const opened = visibleOverlays() > beforeDialogs;

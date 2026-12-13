@@ -11,10 +11,23 @@ const auth = `
   create role authenticated;
   create role service_role bypassrls;
   create schema auth;
-  create table auth.users(id uuid primary key, email text unique, raw_user_meta_data jsonb, email_confirmed_at timestamptz);
+  create table auth.users(id uuid primary key, email text unique, raw_user_meta_data jsonb,
+    email_confirmed_at timestamptz, email_change text default '', phone_change text default '',
+    is_anonymous boolean not null default false, banned_until timestamptz, deleted_at timestamptz);
+  create table auth.sessions(id uuid primary key, user_id uuid references auth.users(id) on delete cascade,
+    not_after timestamptz);
+  create function auth.jwt() returns jsonb language sql stable as
+    $$ select nullif(current_setting('request.jwt.claims', true), '')::jsonb $$;
   create function auth.uid() returns uuid language sql stable as
     $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
   grant usage on schema auth to anon, authenticated, service_role;
+  create schema storage;
+  create table storage.buckets(id text primary key, name text, public boolean);
+  create table storage.objects(id uuid primary key default gen_random_uuid(),
+    bucket_id text, name text, metadata jsonb, unique (bucket_id, name));
+  alter table storage.objects enable row level security;
+  grant usage on schema storage to anon, authenticated, service_role;
+  grant all on all tables in schema storage to anon, authenticated, service_role;
 `;
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [student, other, mentor, admin, pending, stranger, rejected, unregistered, platform] =
@@ -236,20 +249,82 @@ async function check(db) {
     alter table public.deliverables validate constraint deliverable_innovation_fk;`);
 }
 
-for (const upgrade of [false,true]) {
+const signupVersion = 20261213010000;
+
+async function checkLatest(db) {
+  const scalar = async (sql) => Object.values((await db.query(sql)).rows[0])[0];
+  assert.equal(await scalar("select count(*)::int from pg_tables where schemaname = 'public' and not rowsecurity"), 0);
+  assert.equal(await scalar("select count(*)::int from pg_proc where pronamespace = 'public'::regnamespace and prosecdef"), 0);
+  assert.equal(await scalar(`select count(*)::int from pg_proc where pronamespace = 'app_private'::regnamespace
+    and proname <> 'list_registration_mentors' and has_function_privilege('anon', oid, 'execute')`), 0);
+  assert.equal(await scalar(`select count(*)::int from pg_class where relnamespace = 'public'::regnamespace
+    and relkind = 'r' and (has_table_privilege('anon', oid, 'select')
+      or has_table_privilege('authenticated', oid, 'truncate'))`), 0);
+}
+
+async function checkUpgrade(db, upgrade) {
+  await db.exec("reset role; reset request.jwt.claim.sub");
+  await db.exec(`insert into auth.users(id) values ('${id(51)}');
+    insert into profiles(id,real_name,role,status) values ('${id(51)}','未审核的旧管理员','super_admin','pending');
+    insert into project_tasks(project_id,title,done) select id,'已完成任务',true from projects where name='研究';`);
+  await db.exec(migrationSQL(signupVersion));
+  await checkLatest(db);
+  const flags = async (uid) => (await db.query(`select role, status, can_manage_platform, is_platform_owner
+    from public.profiles where id = '${uid}'`)).rows[0];
+  for (const uid of [admin, platform, id(40)]) {
+    assert.deepEqual(await flags(uid), {
+      role: "mentor", status: "approved", can_manage_platform: uid !== admin, is_platform_owner: false,
+    });
+  }
+  if (upgrade) assert.equal((await flags(id(50))).status, "pending");
+  assert.deepEqual(await flags(id(51)), {
+    role: "mentor", status: "pending", can_manage_platform: false, is_platform_owner: false,
+  });
+  assert.equal((await flags(rejected)).status, "rejected");
+  assert.equal((await flags(student)).role, "student");
+  assert.equal((await db.query("select used_by from invitations where code='TEST-ONCE'")).rows[0].used_by, pending);
+  assert.equal((await db.query(`select mentor_id from profiles where id='${student}'`)).rows[0].mentor_id, mentor);
+  // 原课题负责人和成员不变，不把个人导师自动指定为课题指导导师。
+  assert.deepEqual((await db.query("select owner_id, mentor_id from projects where name='研究'")).rows,
+    [{ owner_id: student, mentor_id: null }]);
+  assert.equal((await db.query(`select 1 from project_members where student_id='${other}'`)).rows.length, 1);
+  assert.deepEqual((await db.query("select status, done from project_tasks order by done")).rows,
+    [{ status: "todo", done: false }, { status: "done", done: true }]);
+  assert.equal((await db.query(`select 1 from project_milestones m
+    join project_stages s using (project_id, id, name)
+    where m.name='进展' and s.kind='milestone'`)).rows.length, 1);
+  assert.equal((await db.query(`select id from graduation_projects where student_id='${student}'`)).rows.length, 1);
+  await db.exec(`set request.jwt.claim.sub = '${student}'; set role authenticated`);
+  assert.equal((await db.query(`select * from profiles where id='${student}'`)).rows.length, 1);
+  assert.equal((await db.query("select content from my_origin_archive()")).rows[0].content, "给未来的自己");
+  await db.exec("reset role; reset request.jwt.claim.sub");
+}
+
+for (const mode of ["baseline", "upgrade", "fresh"]) {
   const db = new PGlite({ extensions: { pgcrypto } });
   try {
     await db.exec(auth);
-    if (upgrade) {
+    if (mode === "fresh") {
+      await db.exec(migrationSQL());
+      await checkLatest(db);
+      for (const name of ["account-signup", "innovation-management", "wecom-binding", "platform-owner",
+        "project-abstract", "stage-upload", "platform-access"]) {
+        await db.exec(readFileSync(new URL(`test-${name}.sql`, import.meta.url), "utf8"));
+        console.log("通过", name);
+      }
+      continue;
+    }
+    if (mode === "upgrade") {
       // 旧项目可能默认授予表和函数权限，增量迁移需显式收回。
       await db.exec(`alter default privileges in schema public grant all on tables to anon, authenticated;
         alter default privileges in schema public grant execute on functions to anon, authenticated;`);
       await db.exec(migrationSQL(0,4));
       await db.exec(`insert into auth.users(id) values ('${id(50)}');
         insert into profiles(id,real_name) values ('${id(50)}','原有待审核学生')`);
-      await db.exec(migrationSQL(4));
+      await db.exec(migrationSQL(4, signupVersion));
       assert.equal((await db.query("select status from profiles")).rows[0].status, "pending");
       await check(db);
+      await checkUpgrade(db, true);
       console.log(`0004 升级通过，保留待审核状态。两种环境共完成 ${checks} 项数据库断言`);
     } else {
       await db.exec(migrationSQL(0, 7));
@@ -259,8 +334,9 @@ for (const upgrade of [false,true]) {
       verifySchema((await db.query(operation("audit_baseline"))).rows);
       await db.exec("reset role");
       if (process.argv.includes("--audit")) console.table(rows);
-      await db.exec(migrationSQL(7));
+      await db.exec(migrationSQL(7, signupVersion));
       await check(db);
+      await checkUpgrade(db, false);
       console.log(`全新安装通过，完成 ${checks} 项数据库断言`);
     }
   } catch (e) {

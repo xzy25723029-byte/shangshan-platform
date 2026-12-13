@@ -4,11 +4,25 @@
 
 ## 当前站点与验收
 
+正式前端只发布到腾讯云 EdgeOne Makers 中国站的 `shangshan-platform`。登录、业务数据及私有附件继续使用上述 Supabase 项目。沿用现有站点和数据库即可，无需新建第二套托管环境。
+
 2026-12-12 已完成[基线登记](https://github.com/xzy25723029-byte/shangshan-platform/actions/runs/48987020607)和[独立预演](https://github.com/xzy25723029-byte/shangshan-platform/actions/runs/48988076960)。远端已有 0001–0007，后续请新增迁移，不要再次执行 baseline。首次[完整发布](https://github.com/xzy25723029-byte/shangshan-platform/actions/runs/48989645910)通过后已开启自动发布。
 
 - 在中国站 EdgeOne Makers 的 `shangshan-platform` 项目概览点“预览”。默认域名的验证链接有效期为 3 小时。需要长期对外使用时绑定自定义域名，再将稳定网址配置为 Supabase Auth 的 Site URL，并核验邮件回跳。不要把临时链接提交到仓库。
 - 在 Actions 中打开最新 main 运行，确认 `production` 的站点检查、迁移检查、匿名权限验证和发布步骤均成功。若只有构建通过而发布步骤显示跳过，请核对 `DEPLOY_ENABLED` 和分支。
 - 轮换凭据时，在 production 环境更新同名 Secret，完成 GitHub 要求的身份验证，核对保存时间，并用手动部署验证新凭据。令牌只保存到环境密钥，日志、工单和前端配置均不要填写令牌。若令牌泄露，先在签发平台作废。
+
+### 首次开放注册
+
+1. 负责人本人先注册账号，核对已确认邮箱、本人身份和 Auth UID。由有权操作生产库的人员按[首位负责人初始化脚本](../supabase/operations/bootstrap_platform_owner.sql)执行一次。没有指定人选时保留空缺，部署不会自动提权。
+2. 有平台管理权限的导师在工作台审核导师申请。学生须选择一名已通过审核的指导导师，名单为空时暂不能提交。后续授权、撤权与交接通过系统管理完成。
+3. 用 `npm run verify:cloud` 检查登录和注册入口。可用 `CLOUD_URL` 指定可访问的站点地址。临时验证信息不得写入日志或提交。
+
+### 外部服务与迁移
+
+- 自动发布包含前端和数据库。企业微信和 AI 的服务端函数单独发布。使用有此项目函数部署权限的 CLI 登录后运行 `npm run deploy:integrations`，只更新列出的四个函数。企业微信需要 `WECOM_CORPID`、`WECOM_AGENTID`、`WECOM_SECRET` 和对外可访问的 `PLATFORM_BASE_URL`。AI 需要 `AI_ASSESS_API_KEY`、`AI_ASSESS_BASE_URL`、`AI_ASSESS_MODEL`。只在 Supabase 函数环境配置，分别验收真实送达和问答。材料审核、权限管理和阶段上传不依赖这些服务。
+- 如果只迁移前端，保留 Supabase 项目、公开配置和构建产物 `dist`。先在新站验证登录、注册回跳、附件读写与消息链接。域名变动时同步更新 DNS、HTTPS、Supabase Auth 的 Site URL 和允许的回跳地址、企业微信链接及 `CLOUD_URL`。切换发布流程后停用旧目标的自动发布，保留可回滚版本。
+- 若同时更换后端，另行安排账号、数据库、附件和函数的迁移、权限检查和回滚演练。
 
 ## 日常改动
 

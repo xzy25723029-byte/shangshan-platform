@@ -10,7 +10,7 @@ defineProps({
 
 <template>
   <div class="milestones">
-    <div v-for="m in items" :key="m.name" :class="m.state">
+    <div v-for="m in items" :key="m.id || m.name" :class="m.state">
       <span>{{ m.state === "done" ? "✓" : "·" }}</span>
       <b>{{ m.name }}</b>
       <small>{{ m.date }}</small>
