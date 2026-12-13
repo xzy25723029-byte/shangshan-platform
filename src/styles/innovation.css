@@ -1,0 +1,119 @@
+/* ============================================================
+   大创中心 · 共享样式
+   ============================================================ */
+
+/* ---------- 基础卡片 / 表单（沿用原有类名） ---------- */
+.innovation-card { padding: 20px 22px; margin: 0 0 14px; }
+.innovation-card h2, .innovation-toolbar h1 { margin: 0; }
+.innovation-card h2 { font-size: 17px; color: var(--head); }
+.innovation-card h3 { font-size: 14px; margin: 15px 0 6px; color: var(--head); }
+.innovation-card > p, .innovation-card > ul { margin: 8px 0; }
+.innovation-toolbar, .innovation-actions, .innovation-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.innovation-toolbar { justify-content: space-between; margin-bottom: 12px; }
+.innovation-search { flex: 1; }
+.innovation-search input { width: min(100%, 300px); }
+.innovation-form { margin: 12px 0; }
+.innovation-form fieldset { display: grid; gap: 12px; min-width: 0; padding: 0; margin: 0; border: 0; }
+.innovation-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); }
+.innovation-form label, .ic-field { display: grid; gap: 5px; align-content: start; font-weight: 600; font-size: 13px; color: var(--head); }
+.innovation-form :is(input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea),
+.innovation-search input, .innovation-actions select, .ic-input {
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.innovation-form :is(input, select, textarea):focus, .innovation-search input:focus, .ic-input:focus {
+  outline: none;
+  border-color: var(--teal2);
+  box-shadow: 0 0 0 3px rgba(42, 151, 163, 0.14);
+}
+.innovation-form textarea, textarea.ic-input { resize: vertical; line-height: 1.7; }
+.innovation-members { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.innovation-members label { display: flex; gap: 5px; font-weight: 400; }
+.innovation-facts { display: flex; flex-wrap: wrap; gap: 14px 28px; margin: 12px 0; }
+.innovation-facts dt { font-size: 12px; color: var(--muted); }
+.innovation-facts dd { margin: 3px 0 0; font-weight: 600; color: var(--head); }
+.innovation-list { list-style: none; padding: 0; margin: 0; }
+.innovation-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px dashed var(--line); }
+.innovation-list li:last-child { border-bottom: 0; }
+.innovation-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.innovation-board { display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.innovation-column { display: grid; gap: 8px; align-content: start; background: var(--bg-soft); border-radius: 10px; padding: 12px; min-height: 120px; }
+.innovation-column h3 { margin: 0 0 2px; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.innovation-column h3::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.innovation-column[data-status=in_progress] h3::before { background: var(--teal2); }
+.innovation-column[data-status=done] h3::before { background: var(--state-ok); }
+.innovation-column h3 small { color: var(--muted); margin-left: auto; font-weight: 400; }
+.innovation-column > p { color: var(--muted); margin: 0; font-size: 12px; }
+.innovation-task { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 9px; background: white; padding: 10px 12px; overflow-wrap: anywhere; transition: box-shadow 0.15s; }
+.innovation-task:hover { box-shadow: 0 4px 14px rgba(41, 70, 78, 0.08); }
+.innovation-task h4 { margin: 0; font-size: 13px; color: var(--head); }
+.innovation-task small, .innovation-task > span { color: var(--muted); font-size: 12px; }
+.innovation-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(230px, 2fr); gap: 14px; }
+.innovation-layout > section { min-width: 0; }
+
+/* ---------- 通用小部件 ---------- */
+.ic-muted { color: var(--muted); font-size: 12px; }
+.ic-empty {
+  padding: 18px; text-align: center; color: var(--muted); font-size: 13px;
+  background: var(--teal-pale); border: 1px dashed var(--line-strong); border-radius: 10px;
+}
+.ic-badge {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px;
+  font-size: 12px; font-style: normal; font-weight: 600; white-space: nowrap;
+  background: var(--bg-soft); color: var(--body);
+}
+.ic-badge.ok { background: var(--state-ok-bg); color: var(--state-ok); }
+.ic-badge.warm { background: var(--state-warm-bg); color: var(--state-warm); }
+.ic-badge.info { background: #e8f0fb; color: #3b679c; }
+.ic-badge.teal { background: var(--teal); color: white; }
+.ic-notice {
+  display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 10px;
+  background: var(--teal-pale); border: 1px solid #cfe6e5; color: var(--body); font-size: 13px; line-height: 1.7;
+}
+.ic-notice.warm { background: var(--state-warm-bg); border-color: #ead9c3; }
+.ic-notice svg { flex: none; margin-top: 3px; color: var(--teal); }
+.ic-notice.warm svg { color: var(--state-warm); }
+.ic-notice b { color: var(--head); }
+.ic-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.ic-section-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 17px; color: var(--head); }
+.ic-section-head h2 svg { color: var(--teal); }
+.ic-section-head p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.btn.small, .btn.ghost.small { min-height: 30px; padding: 0 12px; font-size: 12px; }
+.btn.warm { background: white; color: var(--state-warm); border: 1px solid #dcc3a4; }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; filter: none; }
+.text-link:disabled { opacity: 0.5; cursor: not-allowed; }
+.ic-avatar { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; flex: none; background: var(--bg-soft); }
+.ic-alert { color: var(--state-warm); font-size: 13px; margin: 8px 0; }
+.ic-status { color: var(--state-ok); font-size: 13px; margin: 8px 0; }
+
+/* ---------- 表格式可编辑列表 ---------- */
+.ic-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.ic-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 8px 8px; background: var(--bg-soft); }
+.ic-table th:first-child { border-radius: 8px 0 0 8px; }
+.ic-table th:last-child { border-radius: 0 8px 8px 0; }
+.ic-table td { padding: 6px 8px; border-bottom: 1px dashed var(--line); vertical-align: top; color: var(--body); }
+.ic-table td .ic-input { width: 100%; }
+.ic-table tfoot td { border-bottom: 0; font-weight: 700; color: var(--head); padding-top: 10px; }
+
+@media (max-width: 760px) {
+  .innovation-layout, .innovation-board { grid-template-columns: minmax(0, 1fr); }
+  .innovation-card { padding: 14px; }
+  .ic-table thead { display: none; }
+  .ic-table, .ic-table tbody, .ic-table tr, .ic-table td { display: block; width: 100%; }
+  .ic-table tr { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; padding: 4px; }
+  .ic-table td { border: 0; }
+}

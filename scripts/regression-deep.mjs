@@ -15,7 +15,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 
 const BASE = "http://127.0.0.1:4173";
-const EXEC = "D:/dev/caches/playwright/chromium-1234/chrome-win64/chrome.exe";
+const EXEC = process.env.CHROMIUM_PATH || undefined;
 
 const results = [];
 let failures = 0;
@@ -145,11 +145,18 @@ for (let i = 0; i < Math.min(itemCount, 4); i++) {
 }
 check("批阅队列逐条切换全部生效", allSwitch, `队列 ${itemCount} 条`);
 
-/* ---------- 管理端 ---------- */
+/* ---------- 教学资源和平台管理 ---------- */
+await goto("/mentor/registrations");
+check("普通导师可进入注册审核", page.url().endsWith("#/mentor/registrations") && await page.getByRole("heading", { name: "注册审核" }).isVisible());
+await goto("/mentor/system");
+check("普通导师访问系统管理时返回工作台", page.url().endsWith("#/mentor/week"));
 await loginAs(2);
+await page.locator('nav a[href="#/mentor/system"]').click();
+await page.waitForURL("**/#/mentor/system");
+check("有平台管理权限的导师可进入系统管理", await page.getByRole("heading", { name: "系统管理" }).isVisible());
 
 // 10. 视频新增完整流程
-await goto("/admin/videos");
+await goto("/mentor/resources/videos");
 await page.locator("button:has-text('新增视频')").click();
 await page.waitForTimeout(300);
 await page.locator(".drawer input").nth(0).fill("深度回归测试视频");
@@ -162,7 +169,7 @@ await page
 check("视频新增完整流程", await page.locator("td:has-text('深度回归测试视频')").count() > 0);
 
 // 11. 批量操作完整流程（勾选 + 执行）
-await goto("/admin/people");
+await goto("/mentor/resources/people");
 await page.locator("tbody tr").nth(0).locator('input[type="checkbox"]').check();
 await page.locator("tbody tr").nth(1).locator('input[type="checkbox"]').check();
 await page.locator("button:has-text('批量操作')").click();
@@ -177,7 +184,7 @@ await page.waitForTimeout(400);
 check("批量检测链接反馈", await page.locator(".el-message:has-text('链接检测完成')").count() > 0);
 
 // 13. 分页翻页
-await goto("/admin/people");
+await goto("/mentor/resources/people");
 await page.locator(".pagination button").filter({ hasText: /^3$/ }).click();
 await page.waitForTimeout(400);
 const current3 = await page.locator(".pagination .current").textContent().catch(() => "");

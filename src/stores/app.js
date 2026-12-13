@@ -5,6 +5,7 @@ export const useAppStore = defineStore("app", {
   state: () => ({
     query: "",
     dockOpen: false,
+    wecomOpen: false,
     notices: [
       { title: "张涛老师批阅了你的思想札记", time: "10:30" },
       { title: "毕业设计 · 中期检查材料待提交", time: "昨天" },

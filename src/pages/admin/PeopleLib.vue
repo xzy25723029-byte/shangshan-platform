@@ -132,8 +132,8 @@ async function createPerson() {
 <template>
   <div class="admin-page">
     <div class="admin-head">
-      <h1>内容管理后台</h1>
-      <p>统一管理平台内容资源，保障资源质量与合规</p>
+      <h1>教学资源管理</h1>
+      <p>维护人物库、视频资源与课程模块</p>
     </div>
 
     <div v-if="useMock" class="admin-stats">
@@ -151,8 +151,8 @@ async function createPerson() {
       <div class="card admin-table">
         <div class="tabs">
           <button class="active">人物库</button>
-          <router-link to="/admin/videos">视频资源</router-link>
-          <router-link to="/admin/modules">模块配置</router-link>
+          <router-link to="/mentor/resources/videos">视频资源</router-link>
+          <router-link to="/mentor/resources/modules">模块配置</router-link>
         </div>
         <div class="table-filters">
           <label><MagnifyingGlass :size="15" /><input placeholder="搜索人物姓名、研究方向、关键词" /></label>
@@ -298,4 +298,14 @@ async function createPerson() {
 .avatar-upload small { font-size: 8px; color: #9aabad; text-align: center; }
 .drawer-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .drawer-actions .btn { min-height: 32px; font-size: 11px; }
+@media (max-width: 1440px) {
+  .admin-work { grid-template-columns: minmax(0, 1fr); }
+  .admin-table { overflow-x: auto; }
+}
+@media (max-width: 760px) {
+  .admin-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-head, .table-actions { flex-wrap: wrap; gap: 6px; }
+  .admin-head h1 { font-size: 28px; }
+  .admin-table table { min-width: 680px; }
+}
 </style>

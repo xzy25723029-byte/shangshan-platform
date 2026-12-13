@@ -1,6 +1,6 @@
 /* ============================================================
    全角色全功能矩阵检查（scripts/matrix-check.mjs）
-   4 角色（student / mentor / admin / super_admin）依次登录：
+   学生、普通导师、拥有平台管理权限的导师依次登录：
    1. 每个角色可见的每个路由 → 渲染 + 控制台 + 溢出 + 主标题
    2. 每个路由上每一个可点按钮 → 逐一点击并验证有反馈（死按钮检测）
    3. 每个角色的关键功能 → 端到端断言
@@ -19,7 +19,7 @@ const OUT_DIR = path.join(ROOT, "qa", "matrix");
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
 const BASE = "http://127.0.0.1:4173";
-const EXEC = "D:/dev/caches/playwright/chromium-1234/chrome-win64/chrome.exe";
+const EXEC = process.env.CHROMIUM_PATH || undefined;
 
 const results = [];
 let failures = 0;
@@ -62,12 +62,12 @@ async function checkPage(role, route, name) {
   const before = consoleIssues.length;
   await goto(route);
   const hasTitle = await page
-    .locator(".page-banner h1, .map-title h1, .home-hero h1, .module-head h1, .project-title h1, .review-heading h1, .admin-head h1")
+    .locator("main h1")
     .first()
     .isVisible()
     .catch(() => false);
   const dims = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
-  check(role, `${name} 渲染`, hasTitle);
+  check(role, `${name} 渲染`, hasTitle && new URL(page.url()).hash === "#" + route);
   check(role, `${name} 无横向滚动`, dims.sw <= dims.iw + 1);
   const errs = consoleIssues.slice(before).filter((e) => !e.includes("favicon") && !e.includes("vite") && !e.includes("Devtools"));
   check(role, `${name} 控制台干净`, errs.length === 0, errs.slice(0, 2).join(" | "));
@@ -115,12 +115,8 @@ await page.waitForFunction(() => document.querySelector(".gd-link-row")?.textCon
 check("student", "毕设关联第3层交付物", (await page.locator(".gd-link-row .pill").allTextContents()).some((t) => t.includes("已关联")));
 
 await goto("/student/project/p1");
-await page.locator("button:has-text('新建任务')").click();
-await page.waitForTimeout(500);
-await page.locator(".el-message-box input").fill("QA 矩阵任务");
-await page.locator(".el-message-box button:has-text('添加')").click();
-await page.waitForTimeout(600);
-check("student", "大创新建任务", await page.locator(".task-row span:has-text('QA 矩阵任务')").count() > 0);
+await page.getByRole("region", { name: "任务看板" }).waitFor();
+check("student", "学生任务看板仅展示获分配的更新操作", await page.getByRole("button", { name: "新建任务" }).count() === 0);
 
 await goto("/student/members");
 await page.locator("button:has-text('求带 TA 聊聊')").first().click();
@@ -131,8 +127,8 @@ check("student", "成员求带对话框", await page.locator(".el-dialog:has-tex
    导师端（index 1）
    ============================================================ */
 await loginAs(1);
-check("mentor", "登录进入点将台", page.url().includes("#/mentor/week"));
-for (const [r, n] of [["/mentor/week", "本周状态"], ["/mentor/review", "批阅工作台"], ["/mentor/cognitive", "认知侧写"], ["/mentor/skill-grant", "技能包授权"]]) {
+check("mentor", "登录进入导师工作台", page.url().includes("#/mentor/week"));
+for (const [r, n] of [["/mentor/week", "导师工作台"], ["/mentor/review", "批阅工作台"], ["/mentor/cognitive", "认知侧写"], ["/mentor/skill-grant", "技能包授权"]]) {
   await checkPage("mentor", r, n);
   await scanButtons("mentor", r, n);
 }
@@ -151,39 +147,42 @@ await page.locator("button:has-text('确认授权')").click();
 await page.waitForFunction(() => document.querySelectorAll(".sg-grants b").length >= 1, null, { timeout: 6000 }).catch(() => {});
 check("mentor", "技能包授权", (await page.locator(".sg-grants b").count()) >= 1);
 
-/* ============================================================
-   内容管理员（index 2）
-   ============================================================ */
-await loginAs(2);
-check("admin", "登录进入内容管理", page.url().includes("#/admin/people"));
-for (const [r, n] of [["/admin/people", "人物库"], ["/admin/videos", "视频资源"], ["/admin/modules", "模块配置"]]) {
-  await checkPage("admin", r, n);
-  await scanButtons("admin", r, n);
+/* 普通导师在同一工作台管理学生和教学资源。 */
+const resourceRoutes = [["/mentor/resources/people", "人物库"], ["/mentor/resources/videos", "视频资源"], ["/mentor/resources/modules", "模块配置"]];
+const directoryRoutes = [["/mentor/students", "学生管理"], ["/mentor/registrations", "注册审核"]];
+for (const [r, n] of directoryRoutes) await checkPage("mentor", r, n);
+for (const [r, n] of resourceRoutes) {
+  await checkPage("mentor", r, n);
+  await scanButtons("mentor", r, n);
 }
-await goto("/admin/people");
+await goto("/mentor/resources/people");
 await page.locator("button:has-text('新增人物')").click();
 await page.waitForTimeout(400);
 await page.locator(".drawer input").first().fill("矩阵人物");
 await page.locator(".drawer textarea").nth(1).fill("# 矩阵测试");
 await page.locator(".drawer button:has-text('下一步')").click();
 await page.waitForTimeout(600);
-check("admin", "人物库新增", await page.locator("td:has-text('矩阵人物')").count() > 0);
+check("mentor", "人物库新增", await page.locator("td:has-text('矩阵人物')").count() > 0);
+await goto("/mentor/system");
+check("mentor", "普通导师不能进入系统管理", page.url().endsWith("#/mentor/week") && await page.locator('nav a[href="#/mentor/system"]').count() === 0);
 
 /* ============================================================
-   平台管理员（index 3）—— 同一管理端，验证独立角色可用
+   同一导师工作台，额外授予平台管理权限（index 2）
    ============================================================ */
-await loginAs(3);
-check("super_admin", "登录进入内容管理", page.url().includes("#/admin/people"));
-for (const [r, n] of [["/admin/people", "人物库"], ["/admin/videos", "视频资源"], ["/admin/modules", "模块配置"]]) {
-  await checkPage("super_admin", r, n);
+await loginAs(2);
+check("导师（平台管理）", "登录进入导师工作台", page.url().endsWith("#/mentor/week") && await page.locator('nav a[href="#/mentor/system"]').isVisible());
+for (const [r, n] of [...resourceRoutes, ...directoryRoutes, ["/mentor/system", "系统管理"]]) {
+  await checkPage("导师（平台管理）", r, n);
 }
 
-/* ---------- 角色隔离：学生不可进导师/管理端 ---------- */
+/* ---------- 学生不可访问导师工作台及管理功能 ---------- */
 await loginAs(0);
 await goto("/mentor/week");
 check("student", "学生被拦截于导师端", page.url().includes("#/student/"));
-await goto("/admin/people");
-check("student", "学生被拦截于管理端", page.url().includes("#/student/"));
+for (const route of ["/mentor/resources/people", "/mentor/system", "/mentor/registrations", "/admin/users"]) {
+  await goto(route);
+  check("student", "学生不能访问 " + route, page.url().includes("#/student/"));
+}
 
 await browser.close();
 

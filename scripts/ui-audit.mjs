@@ -22,7 +22,7 @@ const log = (line) => {
 fs.writeFileSync(path.join(RUN_DIR, "final_script_log.txt"), "");
 
 const BASE = "http://127.0.0.1:4173";
-const EXEC = "D:/dev/caches/playwright/chromium-1234/chrome-win64/chrome.exe";
+const EXEC = process.env.CHROMIUM_PATH || undefined;
 const issues = []; // { page, severity, type, detail }
 const addIssue = (page, severity, type, detail) => issues.push({ page, severity, type, detail });
 
@@ -49,7 +49,7 @@ async function goto(hash) {
 async function loginAs(index) {
   await page.goto(`${BASE}/#/login`, { waitUntil: "networkidle" });
   await page.locator(".demo-item").nth(index).click();
-  await page.waitForURL("**/#/student/home").catch(() => {});
+  await page.waitForURL(index === 0 ? "**/#/student/home" : "**/#/mentor/week");
   await page.waitForTimeout(500);
 }
 
@@ -68,8 +68,12 @@ const studentRoutes = [
   ["/student/layer2", "第2层占位"], ["/student/layer3", "第3层占位"], ["/student/achievements", "成果墙占位"],
   ["/student/track", "我的轨迹占位"], ["/student/account", "账号设置占位"], ["/student/research-records", "调研记录占位"],
 ];
-const mentorRoutes = [["/mentor/week", "本周状态"], ["/mentor/review", "批阅工作台"], ["/mentor/cognitive", "认知侧写查看"], ["/mentor/skill-grant", "技能包授权"]];
-const adminRoutes = [["/admin/people", "人物库"], ["/admin/videos", "视频资源"], ["/admin/modules", "模块配置"]];
+const mentorRoutes = [
+  ["/mentor/week", "导师工作台"], ["/mentor/review", "批阅工作台"], ["/mentor/cognitive", "认知侧写查看"], ["/mentor/skill-grant", "技能包授权"],
+  ["/mentor/students", "学生管理"], ["/mentor/registrations", "注册审核"], ["/mentor/projects", "大创管理"],
+  ["/mentor/resources/people", "人物库"], ["/mentor/resources/videos", "视频资源"], ["/mentor/resources/modules", "模块配置"],
+];
+const platformRoutes = [["/mentor/registrations", "注册审核"], ["/mentor/system", "系统管理"]];
 
 /* ---------- 页面级检查 ---------- */
 async function pageChecks(route, name, ctx) {
@@ -78,8 +82,9 @@ async function pageChecks(route, name, ctx) {
   await page.waitForTimeout(300);
 
   // 1. 主标题
-  const hasTitle = await page.locator(".page-banner h1, .map-title h1, .home-hero h1, .module-head h1, .project-title h1, .review-heading h1, .admin-head h1").first().isVisible().catch(() => false);
-  if (!hasTitle) addIssue(route, "high", "无主标题", "页面缺少 .page-banner h1 等主标题元素");
+  if (new URL(page.url()).hash !== "#" + route) addIssue(route, "high", "路由跳转异常", page.url());
+  const hasTitle = await page.locator("main h1").first().isVisible().catch(() => false);
+  if (!hasTitle) addIssue(route, "high", "无主标题", "页面缺少主标题元素");
 
   // 2. 横向滚动
   const dims = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
@@ -210,11 +215,11 @@ await page.reload({ waitUntil: "networkidle" });
 await loginAs(1);
 for (const [r, name] of mentorRoutes) await pageChecks(r, name, "men");
 
-log(`step 7 admin: 管理端`);
+log(`step 7 platform: 拥有平台管理权限的导师`);
 await page.evaluate(() => localStorage.clear());
 await page.reload({ waitUntil: "networkidle" });
 await loginAs(2);
-for (const [r, name] of adminRoutes) await pageChecks(r, name, "adm");
+for (const [r, name] of platformRoutes) await pageChecks(r, name, "platform");
 
 await browser.close();
 
@@ -222,7 +227,7 @@ await browser.close();
 const bySeverity = { high: 0, medium: 0, low: 0 };
 for (const i of issues) bySeverity[i.severity] = (bySeverity[i.severity] || 0) + 1;
 
-let md = `# UI 使用情况审计报告\n\n- 日期：2026-08-03\n- 视口：1440×900（横向滚动项另在 1672 复验）\n- 检查范围：${studentRoutes.length} 学生路由 + ${mentorRoutes.length} 导师路由 + ${adminRoutes.length} 管理路由 + 交互/遮挡/链接\n\n## 汇总\n\n| 严重度 | 数量 |\n|---|---|\n| 高 | ${bySeverity.high} |\n| 中 | ${bySeverity.medium} |\n| 低 | ${bySeverity.low} |\n| 合计 | ${issues.length} |\n`;
+let md = `# UI 使用情况审计报告\n\n- 日期：${new Date().toISOString().slice(0, 10)}\n- 视口：1440×900\n- 检查范围：${studentRoutes.length} 学生路由 + ${mentorRoutes.length} 导师路由 + ${platformRoutes.length} 平台管理权限检查 + 交互/遮挡/链接\n\n## 汇总\n\n| 严重度 | 数量 |\n|---|---|\n| 高 | ${bySeverity.high} |\n| 中 | ${bySeverity.medium} |\n| 低 | ${bySeverity.low} |\n| 合计 | ${issues.length} |\n`;
 if (issues.length) {
   md += `\n## 问题清单\n\n| # | 页面 | 严重度 | 类型 | 详情 |\n|---|---|---|---|---|\n`;
   issues.forEach((i, idx) => {

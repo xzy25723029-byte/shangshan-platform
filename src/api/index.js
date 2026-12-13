@@ -5,8 +5,7 @@
    页面只依赖本文件的导出，切换数据层不动 UI
    ============================================================ */
 
-const useMock = (import.meta.env.VITE_USE_MOCK ?? "true") !== "false";
-
+import { useMock } from "./supabaseClient";
 export { useMock };
 
 import * as mock from "./mock";

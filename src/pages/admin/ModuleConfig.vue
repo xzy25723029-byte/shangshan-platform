@@ -21,6 +21,11 @@ onMounted(async () => {
     </div>
 
     <div class="card mc-block">
+      <div class="tabs">
+        <router-link to="/mentor/resources/people">人物库</router-link>
+        <router-link to="/mentor/resources/videos">视频资源</router-link>
+        <span>模块配置</span>
+      </div>
       <SectionTitle title="第1层 · 基础底座" note="11 个模块，统一 ModuleDetailTemplate" />
       <table>
         <thead><tr><th>编号</th><th>模块</th><th>类型</th><th>验收物</th><th>状态</th></tr></thead>
@@ -65,6 +70,9 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.tabs { display: flex; gap: 8px; border-bottom: 1px solid #dce7ea; margin-bottom: 12px; }
+.tabs span, .tabs a { padding: 8px 12px; font-size: 12px; color: #5e747e; text-decoration: none; }
+.tabs span { color: var(--teal); border-bottom: 2px solid var(--teal); font-weight: 700; }
 .admin-head { display: flex; align-items: baseline; gap: 20px; }
 .admin-head h1 { font-family: var(--font-kai); color: var(--ink); margin: 0; font-size: 37px; letter-spacing: 2px; }
 .admin-head p { color: #728a93; font-size: 13px; }
@@ -88,4 +96,9 @@ onMounted(async () => {
 .mc-trust span { padding: 10px 12px; background: #f7fafb; border: 1px solid #e2ecef; border-radius: 8px; display: grid; gap: 4px; }
 .mc-trust b { font-size: 12px; color: #0d5e68; }
 .mc-trust small { font-size: 10px; line-height: 1.6; color: #5e747e; }
+@media (max-width: 960px) {
+  .admin-head { flex-wrap: wrap; gap: 6px; }
+  .mc-groups, .mc-trust { grid-template-columns: minmax(0, 1fr); }
+  .mc-block { overflow-x: auto; padding: 12px; }
+}
 </style>

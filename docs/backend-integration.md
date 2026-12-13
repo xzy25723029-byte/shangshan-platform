@@ -1,8 +1,8 @@
 # 上善若水 · 接入 Supabase
 
-**维护现有生产库请先看[增量迁移和自动部署](deployment.md)。** 以下 SQL Editor 安装步骤只用于独立的新项目和明确停留在 0004 的旧项目。生产库已具备 0007 的结构，重复执行 0004 会误批待审账号。
+**维护现有生产库请先看[增量迁移和自动部署](deployment.md)。** 以下 SQL Editor 安装步骤只用于独立的新项目和明确停留在 0004 的旧项目。腾讯云 EdgeOne 正式站点对应本仓库的生产库。请沿用已登记的迁移历史，重复执行 0004 会误批待审账号。
 
-先看[表关系、权限与功能边界](database-design.md)。新项目的注册、审核、学习记录和导师批阅只需要 Supabase Auth 和 Data API。部署前准备好项目 URL 和 Publishable Key。无需将密码或后台密钥交给前端。
+先看[表关系、权限与功能边界](database-design.md)。注册、审核、权限交接、学习记录和导师批阅使用 Supabase Auth 和 Data API，大创阶段材料另用私有 Storage。部署前准备好项目 URL 和 Publishable Key。无需将密码或后台密钥交给前端。
 
 ## 1. 确认项目状态
 
@@ -13,7 +13,9 @@ select to_regclass('public.profiles') as profiles,
        exists (select 1 from information_schema.columns where table_schema='public'
                and table_name='profiles' and column_name='status') as has_review_status,
        to_regprocedure('app_private.register_account()') as signup_trigger_function,
-       to_regclass('public.graduation_logs') as graduation_logs;
+       to_regclass('public.graduation_logs') as graduation_logs,
+       to_regclass('public.project_stage_submissions') as stage_submissions,
+       to_regprocedure('public.change_platform_access(text,uuid,boolean,text)') as platform_access;
 ~~~
 
 在项目根目录执行 `npm ci` 和 `npm run db:bundle` 可重新生成两份脚本。在 SQL Editor 中按下表**只运行一份**，完整复制文件内容并执行一次。文件内已包含事务。
@@ -22,10 +24,10 @@ select to_regclass('public.profiles') as profiles,
 |---|---|
 | 全新空项目 | 运行 `outputs/supabase-install.sql`，包含全部迁移 |
 | 确认已完整执行原仓库的 0001 至 0004，有审核列，尚无新注册触发器 | 备份后运行 `outputs/supabase-upgrade-0004.sql`，从 0005 起升级 |
-| 已执行 0007 | 按顺序应用 0007 之后缺少的迁移，包括 `20261213010000_account_type_signup.sql`。生产环境使用自动发布工作流 |
+| 已执行 0007 或更高版本 | 按本仓库的版本顺序补齐缺少的时间戳迁移。生产环境使用自动发布工作流，不能混用其他仓库的同号脚本 |
 | 其他状态、同名表或自定义策略 | 先对照 `supabase/migrations/` 确认已经执行的版本和差异，避免重放。若使用 Supabase CLI 管理历史，沿用 CLI 按序应用缺失的迁移 |
 
-**已有系统升级前**，先停用旧版 `validate-invite` 或替换为仓库中的兼容版本，避免旧函数继续使用后台权限直接建档。新版前端直接调用 Auth，新项目不需要部署此函数。不要重跑 0004，它会把所有待处理账号设为通过。升级会让未使用的四个演示码过期，不会撤销旧账号，建议核对已有工作人员和导师关系。
+**已有系统升级前**，先停用旧版 `validate-invite` 或替换为仓库中的停用版本，避免旧函数继续使用后台权限直接建档。新版前端直接调用 Auth，新项目不需要部署此函数。不要重跑 0004，它会把所有待处理账号设为通过。升级会让未使用的四个演示码过期，不会撤销旧账号，建议核对已有工作人员和导师关系。
 
 下面的查询仅适用于旧库。第一条若有结果，请先人工核对重复关联，避免创建唯一索引时失败。第二条用于复核旧权限。
 
@@ -47,12 +49,17 @@ alter table public.deliverables validate constraint deliverable_graduation_fk;
 alter table public.deliverables validate constraint deliverable_innovation_fk;
 ~~~
 
-## 2. 设置 Auth 和管理账号
+## 2. 设置 Auth 和首位平台负责人
 
-1. 开启 Email 登录、允许新用户注册，建议保留邮箱确认。将 Auth 的 Site URL 设为实际站点根地址，本地开发可使用 `http://127.0.0.1:4173`。确认邮件会跳转到配置的站点。[Supabase 邮箱登录指南](https://supabase.com/docs/guides/auth/passwords)
-2. 在 **Authentication → Users** 创建首位管理账号，确认该邮箱归属，复制用户 UID。在 SQL Editor 打开[工作人员建档脚本](../supabase/operations/provision_staff.sql)，替换 UID、姓名，角色保留 `super_admin`。返回一行表示成功。内容管理员用 `admin` 独立建档。
-3. 学生和导师在注册页选账号类型，填写姓名、邮箱和密码，提交后按邮件指引确认邮箱。无需发放邀请码。对外发送确认信前，请配置[自定义 SMTP](https://supabase.com/docs/guides/auth/auth-smtp)，默认邮件服务仅面向项目团队成员。已注册但未确认时，可在邮箱登录后按提示重新发送确认信。
-4. 在 Data API 设置中确认应用能访问 `public`，保持 `app_private` 未公开。不要给匿名用户开表权限。应用通过触发器创建注册档案，触发器失败会回滚对应注册。[Supabase 用户管理指南](https://supabase.com/docs/guides/auth/managing-user-data)
+1. 开启 Email 登录和注册，将 Auth 的 Site URL 及允许的回跳地址设为实际使用的稳定网址。启用邮箱确认后，注册者须按邮件指引完成确认。对外发信前请配置[自定义 SMTP](https://supabase.com/docs/guides/auth/auth-smtp)，并检查登录及换绑邮件能否回到正式站点。
+2. 保持 Data API 的 `public` 可访问、`app_private` 未公开。匿名访问者可通过 `list_registration_mentors()` 查看已审核导师的姓名和 ID，不能直接查业务表。
+3. 升级时保留已有师生账号、指导关系和审核状态。原内容管理员转为普通导师，已审核的原平台管理员保留管理权限。**本次迁移不指定负责人，也不会给首个注册账号自动授权。**
+
+### 首次指定负责人
+
+首次使用时，负责人可先在正式网站提交导师申请。即使没有可选导师，也可以注册导师。运营人员核实本人身份，在目标项目的 **Authentication → Users** 核对 Auth UID 和已验证的登录邮箱，确认没有待处理的邮箱变更。仅在尚未初始化的项目中，由运营人员在可信 SQL Editor 执行一次[负责人初始化脚本](../supabase/operations/bootstrap_platform_owner.sql)。请勿将填入真实账号信息的脚本提交到仓库。
+
+初始化会将对应档案设为已通过的管理导师，并登记唯一负责人。后续由负责人在 **导师工作台 → 系统管理** 中授予或撤销其他已审核导师的管理权限、修改本人的登录邮箱，或交接给另一位符合条件的导师。交接后原负责人恢复为普通导师。授权、撤权和交接都要求近期密码复核，通过 `change_platform_access` 完成，不需要另行部署权限云函数。
 
 ## 3. 配置前端和云端托管
 
@@ -68,39 +75,31 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_替换为项目公开密钥
 
 本地重启 `npm run dev`，线上重新构建 `npm run build` 并发布 `dist/`。云端模式的登录页只显示邮箱注册和登录。如果仍出现四个演示账号，检查构建环境中的 `VITE_USE_MOCK` 是否为小写的 `false`。
 
-## 4. 审核和关联导师
+## 4. 审核、课题与毕设
 
-管理员在 **用户与角色** 页面核实姓名、邮箱和申请类型。内容管理员和平台管理员可审核学生，只有平台管理员可审核导师。申请人完成邮箱确认并通过人工审核后，刷新待审核页或重新登录即可进入。主导师由数据库管理人员绑定，下面的 UID 都要替换为 Auth 中的实际值。成功时应返回一行。
+学生注册时选择已审核的导师。导师在 **注册审核** 中核实申请，仅能审核选择自己的学生。拥有平台管理权限的导师可审核全平台学生和导师，并在 **系统管理** 中为没有导师的存量学生分配导师或调整指导关系。待审账号通过后刷新或重新登录。注册无须邀请码，课题邀请另行处理。
 
-~~~sql
-update public.profiles as s set mentor_id = m.id
-from public.profiles as m
-where s.id = '学生 UID'::uuid and s.role = 'student' and s.status = 'approved'
-  and m.id = '导师 UID'::uuid and m.role = 'mentor' and m.status = 'approved'
-returning s.real_name, s.mentor_id;
-~~~
+导师在 **大创管理** 中建组、指定负责人或邀请学生。学生在 **大创中心** 接受邀请。调整个人导师不会改动现有课题的指导导师。只有课题指导导师能审核正式提交、确认推进阶段。升级时请核对旧课题的导师分配，系统不会自动用个人导师补齐。
 
-需要启用大创或毕设时，再按实际情况分别建档。以下语句使用已审核学生和已绑定的主导师。新课题返回的 ID 用于添加成员和里程碑。
+毕设仍由可信后台为已审核的学生建档。下面示例使用学生当前的主导师，执行前替换 UID 和题目。
 
 ~~~sql
-insert into public.projects (name, owner_id, mentor_id, started_at)
-select '实际课题名称', id, mentor_id, current_date from public.profiles
-where id = '负责人 UID'::uuid and role = 'student' and status = 'approved'
-returning id;
-
-insert into public.project_members(project_id, student_id, role, duty)
-values ('上面返回的课题 ID'::uuid, '组员 UID'::uuid, '组员', '实际分工');
-
 insert into public.graduation_projects (student_id, title, mentor_id, stage)
 select id, '实际毕设题目', mentor_id, '选题确认' from public.profiles
-where id = '学生 UID'::uuid and role = 'student' and status = 'approved'
+where id = '学生 UID'::uuid and role = 'student' and status = 'approved' and mentor_id is not null
 returning id;
 ~~~
 
-## 5. 验收
+## 5. 材料与可选服务
+
+- 大创开题、中期和结题材料使用私有桶 `shangshan-files`。Storage 根据当前学生会话和阶段策略签发上传地址，`register_stage_file` 登记已上传对象。正式提交后才进入导师待审列表。具备访问权限的用户可申请 60 秒有效的下载链接。这条路径无须部署 `storage-signed`。
+- 企业微信绑定与通知依赖 `wecom-binding`、`innovation-notify` 和企业微信应用配置。部署时将 `PLATFORM_BASE_URL` 设为正式站点根地址。通知发送失败不撤销已提交的材料或审核结果。
+- 大创 AI 预审和问答分别依赖 `innovation-assess`、`innovation-qa` 及相应模型配置。请独立核验这些可选服务，前端发布成功不能证明云函数已部署。
+
+## 6. 验收
 
 - **云端连通性**　配置好公开密钥后运行 `npm run db:ping`。它按生产构建的环境变量检查 Auth、各表的匿名访问限制和本地 CLI 的项目指向，不创建账号、不查询业务行、不写入数据。若前端与 CLI 指向不同项目，请先核实目标，暂勿使用 `supabase db push`。
 - **本地检查**　`npm run db:check` 使用临时 PGlite 数据库模拟 Auth 表、UID 和数据库角色，验证新装、升级和访问控制。该命令不会连接真实 Supabase，也不验证邮件送达或托管网关。
-- **实际站点**　用不同浏览器会话分别登录学生、导师和管理员。确认待审核学生无法进入课程，通过后提交一篇札记，导师填写批语，学生刷新后应读到原文、结论和反馈。另一名学生不应看到这篇札记。
-- **排查**　注册建档失败时核实新版迁移和 `shangshan_register_account` 触发器，再查 Auth 与 Postgres 日志。旧页面仍索要邀请码时请刷新缓存。邮件未送达时检查 SMTP、发送限额和收件箱，确认链接跳转异常时检查 Site URL。导师列表为空时核对 `mentor_id` 和双方审核状态。如果出现 `42501`，核对迁移版本、登录身份与授权，保持 RLS 开启。
-- **后续能力**　现阶段不需要部署 `ai-mentor` 和 `storage-signed`。文件上传尚未开放，文件元数据、私有对象、上传完成校验与授权下载需要单独联调。
+- **实际站点**　用不同浏览器会话分别登录学生、普通导师和管理导师。确认待审核学生无法进入课程，通过后提交一篇札记，导师填写批语，学生刷新后应读到原文、结论和反馈。另一名学生不应看到这篇札记。
+- **排查**　注册建档失败时核实新版迁移和 `shangshan_register_account` 触发器，再查 Auth 与 Postgres 日志。旧页面仍索要邀请码时请刷新缓存。邮件未送达时检查 SMTP、发送限额和收件箱，确认链接跳转异常时检查 Site URL。注册时导师列表为空，先检查 `list_registration_mentors()` 是否可用及是否已有已审核导师。如果出现 `42501`，核对迁移版本、登录身份与授权，保持 RLS 开启。
+- **大创材料**　验证上传草稿、正式提交、导师退回、学生重交、导师审核和历史附件下载。确认过期版本或仅上传未提交的草稿不能使阶段完成。

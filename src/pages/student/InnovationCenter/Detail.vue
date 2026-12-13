@@ -1,283 +1,244 @@
 <script setup>
-import { ref, onMounted } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { ElMessage, ElMessageBox } from "element-plus";
-import { api, useMock } from "../../../api";
-import SectionTitle from "../../../components/common/SectionTitle.vue";
-import MilestoneTimeline from "../../../components/project/MilestoneTimeline.vue";
+import { innovationApi } from "../../../api/innovation";
+import { useAuthStore } from "../../../stores/auth";
+import { useAppStore } from "../../../stores/app";
+import { PHASES, CLOSED, phaseName, phaseIndex } from "../../../features/projects/lifecycle";
+import PhaseFlow from "../../../components/project/PhaseFlow.vue";
+import TeamPanel from "../../../components/project/TeamPanel.vue";
+import OpeningWorkspace from "../../../components/project/OpeningWorkspace.vue";
+import AchievementPanel from "../../../components/project/AchievementPanel.vue";
+import DiscussionThread from "../../../components/project/DiscussionThread.vue";
+import ProjectWorkspace from "../../../components/project/ProjectWorkspace.vue";
+import ProjectBoard from "../../../components/project/ProjectBoard.vue";
+import ProjectStages from "../../../components/project/ProjectStages.vue";
+import ProjectAssistant from "../../../components/project/ProjectAssistant.vue";
+import StageMaterials from "../../../features/stage-materials/StageMaterials.vue";
+import ProjectAbstract from "../../../components/project/ProjectAbstract.vue";
+import "../../../styles/innovation.css";
 import {
-  ClipboardText, Target, UserCircle, CalendarDots,
-  Folder, FileText, Plus, PaperPlaneRight, CheckCircle, WarningCircle,
+  ArrowLeft, ClipboardText, Target, UserCircle, ChalkboardTeacher, CalendarDots, WechatLogo,
 } from "@/icons";
 
-/* 大创课题详情：摘要/成员/里程碑/倒计时待办（不催促、无红色逾期）/任务看板/资料/分工/复盘/笔记/导师建议/AI 助手 */
+/* 大创课题详情：全流程门禁（立项→开题→中期检查→结题评审→成果沉淀，每阶段导师确认）
+   + 群组邀请与分工 + 开题工作区 + 中期要求与材料审核 + 成果沉淀 + 任务看板 + 导师同步 */
 
 const route = useRoute();
+const auth = useAuthStore();
+const app = useAppStore();
+const call = innovationApi(auth.user);
 const project = ref(null);
-const loaded = ref(false);
-const todos = ref([]);
-const chat = ref("");
-const memberDialog = ref(false);
-const milestoneDialog = ref(false);
-const notesDialog = ref(false);
+const materialPanel = ref(null);
+const openingPanel = ref(null);
+const activePhase = computed(() => project.value?.phase === CLOSED ? "achievement" : project.value?.phase);
+const pastDiscussions = computed(() => PHASES.filter(p =>
+  p.key !== activePhase.value && project.value?.discussions?.some(entry => entry.phase === p.key)));
+const back = computed(() => auth.isMentor ? "/mentor/projects" : "/student/project");
+const materialsVisible = computed(() => project.value?.can_submit || auth.isMentor);
+const canAsk = computed(() => auth.isStudent && project.value?.can_submit);
 
-onMounted(async () => {
-  project.value = await api.getProject(route.params.id);
-  loaded.value = true;
-  if (useMock && project.value) todos.value = project.value.todos.map((t) => ({ text: t, done: false }));
-});
+const discussionTitles = {
+  initiation: { title: "立项选题沟通", hint: "围绕产业调研问题、选题方向与团队组建与导师同步。" },
+  opening: { title: "开题方案同步", hint: "主动向导师同步调研疑问、技术路线与开题方案版本，根据反馈持续打磨。" },
+  midterm: { title: "中期检查沟通", hint: "同步阶段实验数据、进度说明或中期审核修改反馈。" },
+  final: { title: "结题评审沟通", hint: "与导师同步结题总报告修订版本与答辩准备问题。" },
+  achievement: { title: "成果沉淀与传承沟通", hint: "同步论文投稿、专利申请进展或留给下一届团队的经验建议。" },
+};
 
-async function toggleTask(task) {
+let requestNumber = 0;
+const loading = ref(true);
+const loadError = ref(false);
+const abstractPanel = ref(null);
+
+async function loadProject() {
+  const id = route.params.id;
+  const token = ++requestNumber;
+  loading.value = true;
+  loadError.value = false;
   try {
-    await api.setTaskDone(task.id, task.done);
-  } catch (error) {
-    task.done = !task.done;
-    ElMessage.error(error.message);
+    const row = await call("detail", { project_id: id });
+    if (token !== requestNumber) return;
+    if (!row) { project.value = null; return; }
+    project.value = { ...row, start: row.started_at, owner: row.owner_name };
+  } catch {
+    if (token === requestNumber) loadError.value = true;
+  } finally {
+    if (token === requestNumber) loading.value = false;
   }
 }
 
-async function addTask() {
-  try {
-    const { value } = await ElMessageBox.prompt("新任务名称", "新建任务", {
-      confirmButtonText: "添加",
-      cancelButtonText: "再想想",
-      inputPlaceholder: "如：补充冬季工况实验",
-      inputValidator: (v) => (v && v.trim() ? true : "任务名称不能为空"),
-    });
-    if (useMock) {
-      project.value.tasks.push({ name: value.trim(), owner: "avatar-user.png", date: "今天" });
-    } else {
-      await api.createProjectTask(project.value.id, value.trim());
-      project.value = await api.getProject(project.value.id);
+watch(() => route.params.id, () => {
+  project.value = null;
+  void loadProject();
+}, { immediate: true });
+
+
+function abstractSaved({ id, abstract }) {
+  if (project.value?.id !== id) return;
+  project.value.abstract = abstract;
+  // 若其它面板正在刷新课题，避免较早发出的请求用旧值覆盖刚保存的摘要。
+  if (loading.value) void loadProject();
+}
+
+async function scrollToId(id) {
+  await nextTick();
+  const target = document.getElementById(id);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function locateCheck(item) {
+  if (item.target === "project-abstract") {
+    await abstractPanel.value?.startEdit();
+    return;
+  }
+  if (item.section) openingPanel.value?.showSection(item.section);
+  if (item.version) {
+    materialPanel.value?.showVersion(item.version);
+    await nextTick();
+    const summary = document.getElementById("stage-version-" + item.version);
+    if (summary) {
+      summary.closest("details").open = true;
+      return scrollToId(summary.id);
     }
-    ElMessage({ message: "任务已加入看板", type: "success" });
-  } catch (error) {
-    if (error instanceof Error) ElMessage.error(error.message);
   }
+  return scrollToId(item.target);
 }
 
-/* AI 建议：把问题填入输入框，由学生自己决定问什么 */
-function askSuggestion(s) {
-  chat.value = s;
+function jumpTeam() {
+  void scrollToId("team-panel");
 }
+
 </script>
 
 <template>
-  <p v-if="loaded && !project" class="card">未找到可以访问的课题。</p>
   <div v-if="project" class="project-page">
-    <div class="project-title" style="background-image: url(/assets/hero-water-city.png)">
-      <span>大创中心　›　课题详情</span>
-      <h1>{{ project.name }} <em>{{ project.status }}</em></h1>
+    <p v-if="loadError" class="ic-notice warm" role="alert">刷新课题失败。<button type="button" class="text-link" @click="loadProject">重试</button></p>
+
+    <header class="card project-title" style="background-image: linear-gradient(95deg, #ffffff 42%, rgba(242, 249, 248, 0.82) 72%, rgba(255, 255, 255, 0.45)), url(/assets/hero-water-city.png)">
+      <div class="title-top">
+        <span class="crumb">大创中心　›　课题详情</span>
+        <div class="title-links">
+          <button v-if="(auth.isMentor || auth.isStudent) && !auth.isPending()" type="button" class="text-link back-link" @click="app.wecomOpen = true">
+            <WechatLogo :size="17" />企业微信提醒
+          </button>
+          <router-link :to="back" class="text-link back-link"><ArrowLeft :size="14" />返回课题列表</router-link>
+        </div>
+      </div>
+      <h1>
+        {{ project.name }}
+        <em class="ic-badge" :class="project.phase === CLOSED || project.status === 'archived' ? 'ok' : 'teal'">
+          {{ phaseName(project.phase) }}
+        </em>
+        <em class="status-pill">{{ project.status === "archived" ? "已归档" : "进行中" }}</em>
+      </h1>
       <div class="project-meta">
-        <span><ClipboardText :size="14" />课题类型　{{ project.type }}</span>
-        <span><Target :size="14" />所属领域　{{ project.field }}</span>
-        <span><UserCircle :size="14" />负责人　{{ project.owner }}</span>
-        <span><CalendarDots :size="14" />立项日期　{{ project.start }}</span>
+        <span v-if="project.type"><ClipboardText :size="14" />课题类型　<b>{{ project.type }}</b></span>
+        <span v-if="project.field"><Target :size="14" />所属领域　<b>{{ project.field }}</b></span>
+        <span><UserCircle :size="14" />负责人　<b>{{ project.owner || "待邀请确认" }}</b></span>
+        <span><ChalkboardTeacher :size="14" />指导导师　<b>{{ project.mentor_name || "待分配" }}</b></span>
+        <span v-if="project.start"><CalendarDots :size="14" />立项日期　<b>{{ project.start }}</b></span>
       </div>
+    </header>
+
+    <StageMaterials
+      v-if="materialsVisible"
+      ref="materialPanel" tabindex="-1"
+      :key="'materials-' + project.id + '-' + project.phase"
+      :project="project"
+      @changed="loadProject"
+    />
+
+    <PhaseFlow :project="project" @changed="loadProject" @locate="locateCheck" />
+
+    <div id="team-panel" tabindex="-1">
+      <TeamPanel :key="'team-' + project.id" :project="project" @changed="loadProject" />
     </div>
 
-    <div class="project-grid">
-      <div class="project-main">
-        <div class="summary-row">
-          <div class="card">
-            <SectionTitle title="课题摘要" action="查看完整摘要" />
-            <p>{{ project.abstract }}</p>
-          </div>
-          <div class="card">
-            <SectionTitle :title="`成员（${project.members.length}）`" action="查看成员" @action-click="memberDialog = true" />
-            <div class="member-strip">
-              <div v-for="m in project.members" :key="m.id || m.name">
-                <img :src="`/assets/${m.avatar}`" :alt="m.name" />
-                <b>{{ m.name }}</b><span>{{ m.role }}</span>
-              </div>
-            </div>
-          </div>
-        </div>
+    <OpeningWorkspace
+      v-if="activePhase === 'opening'"
+      id="opening-workspace" ref="openingPanel" tabindex="-1"
+      :key="'opening-' + project.id"
+      :project="project"
+      @changed="loadProject"
+      @jump-materials="scrollToId('stage-materials')"
+      @jump-team="jumpTeam"
+    />
+    <details v-else-if="phaseIndex(project.phase) > phaseIndex('opening')" class="project-archive">
+      <summary>查看已结束的开题方案</summary>
+      <OpeningWorkspace :key="'past-opening-' + project.id" :project="project" @jump-materials="scrollToId('stage-materials')" @jump-team="jumpTeam" />
+    </details>
 
-        <div class="card">
-          <SectionTitle title="课题里程碑" action="查看里程碑详情" @action-click="milestoneDialog = true" />
-          <MilestoneTimeline :items="project.milestones" />
-        </div>
+    <!-- 4. 中期检查要求与阶段细分节点 -->
+    <ProjectStages :key="'requirements-' + project.id" :project="project" @changed="loadProject" />
 
-        <div class="project-widgets">
-          <div v-if="useMock" class="card">
-            <SectionTitle title="倒计时与待办" note="只提醒，不催促" />
-            <div class="countdown">
-              <b>{{ project.countdown.days }}</b>天 <b>{{ project.countdown.hours }}</b>小时 <b>{{ project.countdown.minutes }}</b>分钟
-              <small>距中期检查</small>
-            </div>
-            <label v-for="t in todos" :key="t.text">
-              <input v-model="t.done" type="checkbox" />{{ t.text }}
-            </label>
-          </div>
-          <div class="card">
-            <SectionTitle title="任务看板" />
-            <div v-for="task in project.tasks" :key="task.id || task.name" class="task-row">
-              <span><input v-if="!useMock" v-model="task.done" type="checkbox" :disabled="!project.canEdit" @change="toggleTask(task)" />{{ task.name }}</span>
-              <img :src="`/assets/${task.owner}`" alt="负责人" />
-              <small>{{ task.date }}</small>
-            </div>
-            <button v-if="useMock || project.canEdit" class="text-link" @click="addTask"><Plus :size="14" />新建任务</button>
-          </div>
-          <div v-if="useMock" class="card">
-            <SectionTitle title="资料与文件" />
-            <div v-for="f in project.files" :key="f" class="file-row"><Folder :size="15" />{{ f }}</div>
-          </div>
-        </div>
 
-        <div class="card">
-          <SectionTitle title="成员分工" />
-          <div class="member-list">
-            <div v-for="m in project.members" :key="m.id || m.name">
-              <img :src="`/assets/${m.avatar}`" :alt="m.name" />
-              <span><b>{{ m.name }}</b><small>{{ m.role }}</small></span>
-              <p>{{ m.duty }}</p>
-            </div>
-          </div>
-        </div>
+    <!-- 6. 成果沉淀与归档 -->
+    <AchievementPanel
+      v-if="activePhase === 'achievement' || project.achievements?.length"
+      id="achievements" tabindex="-1"
+      :key="'achievements-' + project.id"
+      :project="project"
+      @changed="loadProject"
+    />
 
-        <div v-if="useMock" class="card">
-          <SectionTitle title="复盘记录" />
-          <div class="retro">
-            <div class="retro-ok">
-              <h4><CheckCircle :size="15" />顺利的部分</h4>
-              <p v-for="s in project.retro.ok" :key="s">{{ s }}</p>
-            </div>
-            <div class="retro-warm">
-              <h4><WarningCircle :size="15" />请再想想的部分</h4>
-              <p v-for="s in project.retro.stuck" :key="s">{{ s }}</p>
-            </div>
-          </div>
-        </div>
-      </div>
+    <!-- 当期讨论及历史记录 -->
+    <DiscussionThread
+      :key="'discuss-' + project.id + '-' + activePhase"
+      :project="project"
+      :phase="activePhase"
+      :title="discussionTitles[activePhase]?.title"
+      :hint="discussionTitles[activePhase]?.hint"
+      @changed="loadProject"
+    />
+    <details v-if="pastDiscussions.length" class="project-archive">
+      <summary>查看其他阶段的沟通记录</summary>
+      <DiscussionThread
+        v-for="phase in pastDiscussions" :key="phase.key" :project="project" :phase="phase.key"
+        :title="discussionTitles[phase.key].title" hint=""
+      />
+    </details>
 
-      <aside>
-        <div v-if="useMock" class="card">
-          <SectionTitle title="课题笔记" action="全部笔记" @action-click="notesDialog = true" />
-          <div v-for="n in project.notes" :key="n" class="note-row"><FileText :size="15" />{{ n }}</div>
-        </div>
-        <div class="card">
-          <SectionTitle :title="useMock ? '导师建议' : '项目导师'" />
-          <div class="mentor">
-            <img :src="`/assets/${project.mentor.avatar}`" :alt="project.mentor.name" />
-            <span><b>{{ project.mentor.name }}</b><small>{{ project.mentor.unit }}</small></span>
-          </div>
-          <p>{{ project.mentor.advice }}</p>
-        </div>
-        <div v-if="useMock" class="card">
-          <SectionTitle title="AI 助手" />
-          <p class="ai-greet">{{ project.ai.greeting }}</p>
-          <div class="suggestions">
-            <button v-for="s in project.ai.suggestions" :key="s" @click="askSuggestion(s)">{{ s }}</button>
-          </div>
-          <label class="chat-input">
-            <input v-model="chat" placeholder="输入你想问的问题…" />
-            <PaperPlaneRight :size="16" />
-          </label>
-        </div>
-      </aside>
-    </div>
+    <!-- 8. 任务看板 -->
+    <ProjectBoard :key="'board-' + project.id" :project="project" @changed="loadProject" />
 
-    <!-- 成员管理弹窗（查看成员与分工，不设排名） -->
-    <el-dialog v-model="memberDialog" title="成员与分工" width="560px">
-      <div class="dlg-member-list">
-        <div v-for="m in project.members" :key="m.id || m.name" class="dlg-member">
-          <img :src="`/assets/${m.avatar}`" :alt="m.name" />
-          <span><b>{{ m.name }}</b><small>{{ m.role }}</small></span>
-          <p>{{ m.duty }}</p>
-        </div>
-      </div>
-      <p class="dlg-note">成员名录不展示成果排名，只展示分工与方向。</p>
-    </el-dialog>
-
-    <!-- 里程碑详情弹窗 -->
-    <el-dialog v-model="milestoneDialog" title="里程碑详情" width="520px">
-      <div class="dlg-milestones">
-        <div v-for="m in project.milestones" :key="m.name" :class="m.state">
-          <span>{{ m.state === "done" ? "✓" : m.state === "current" ? "·" : "○" }}</span>
-          <b>{{ m.name }}</b>
-          <small>{{ m.date }}</small>
-        </div>
-      </div>
-      <p class="dlg-note">里程碑不是关卡——它们只记录课题走过与将要走的路。</p>
-    </el-dialog>
-
-    <!-- 笔记弹窗 -->
-    <el-dialog v-model="notesDialog" title="课题笔记" width="480px">
-      <div v-for="n in project.notes" :key="n" class="dlg-note-row"><FileText :size="15" />{{ n }}</div>
-      <p class="dlg-note">笔记正在整理中，更多记录会在推进中补充。</p>
-    </el-dialog>
+    <ProjectAbstract
+      ref="abstractPanel" :key="'abstract-' + project.id" :project="project"
+      @saved="abstractSaved" @refresh="loadProject"
+    />
+    <ProjectWorkspace :key="'workspace-' + project.id" :project="project" />
+    <ProjectAssistant v-if="canAsk" :key="project.id" class="innovation-card" :project="project" />
+  </div>
+  <div v-else class="card project-message">
+    <p v-if="loading" role="status">正在读取课题…</p>
+    <p v-else-if="loadError" role="alert">暂时无法读取课题，请返回列表后重试。</p>
+    <p v-else>无法访问此课题。</p>
+    <router-link v-if="!loading" :to="back">返回大创中心</router-link>
   </div>
 </template>
 
 <style scoped>
 .project-title {
-  min-height: 106px;
-  padding: 10px 18px;
-  background-size: 60% 100%;
-  background-position: right;
+  padding: 16px 22px 18px;
+  margin-bottom: 14px;
+  background-size: cover, 58% 100%;
+  background-position: center, right center;
   background-repeat: no-repeat;
 }
-.project-title > span { font-size: 11px; color: #80949b; }
-.project-title h1 { font-size: 23px; margin: 12px 0 8px; }
-.project-title h1 em { font-style: normal; font-size: 11px; color: #168678; background: #e7f6f2; border-radius: 12px; padding: 4px 9px; }
-.project-meta { display: flex; gap: 25px; font-size: 11px; color: #3d5560; }
-.project-meta span { display: flex; gap: 5px; align-items: center; }
-.project-grid { display: grid; grid-template-columns: 1fr 315px; gap: 12px; }
-.summary-row { display: grid; grid-template-columns: 0.8fr 1.2fr; gap: 10px; }
-.summary-row > .card, .project-main > .card, .project-widgets > .card, .project-grid > aside > .card { padding: 14px; }
-.summary-row p { font-size: 11px; line-height: 1.7; color: #4a5f68; }
-.member-strip { display: flex; gap: 14px; margin-top: 8px; }
-.member-strip img { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; }
-.member-strip b, .member-strip span { display: block; font-size: 10px; text-align: center; }
-.member-strip span { color: #879aa1; }
-.project-widgets { display: grid; grid-template-columns: 0.8fr 1.2fr 1fr; gap: 10px; margin: 10px 0; }
-.countdown { text-align: center; margin: 12px 0; }
-.countdown b { font-size: 24px; color: #0e6670; }
-.countdown small { display: block; font-size: 10px; color: #8a9ba2; margin-top: 2px; }
-.project-widgets label { display: flex; align-items: center; gap: 7px; font-size: 11px; margin: 9px 0; color: #3d5560; }
-.project-widgets input { accent-color: var(--teal); margin: 0; }
-.task-row, .file-row, .note-row { display: flex; align-items: center; gap: 7px; border-bottom: 1px solid #e7eef0; padding: 8px 0; font-size: 11px; color: #3d5560; }
-.task-row span { flex: 1; }
-.task-row img { width: 24px; height: 24px; border-radius: 50%; }
-.task-row small { color: #80939b; }
-.member-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.member-list > div { display: grid; grid-template-columns: 42px 110px 1fr; align-items: center; gap: 7px; }
-.member-list img, .mentor img { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
-.member-list b, .member-list small { display: block; }
-.member-list small { color: #2b8e98; font-size: 10px; }
-.member-list p { font-size: 10px; color: #5e747e; }
-.retro { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.retro > div { padding: 13px; background: #f7fafb; border-radius: 8px; }
-.retro h4 { display: flex; align-items: center; gap: 5px; margin: 0 0 8px; font-size: 13px; }
-.retro-ok h4 { color: #16848a; }
-.retro-warm h4 { color: #7c5a30; }
-.retro-warm { background: #faf6ec; }
-.retro p { margin: 3px 0; font-size: 11px; color: #4a5f68; line-height: 1.6; }
-.project-grid aside { display: grid; gap: 10px; align-content: start; }
-.mentor { display: flex; align-items: center; gap: 8px; }
-.mentor b, .mentor small { display: block; }
-.mentor b { font-size: 12px; }
-.mentor small { font-size: 10px; color: #7a8d95; }
-.project-grid aside p { font-size: 11px; line-height: 1.6; color: #4a5f68; }
-.ai-greet { font-size: 11px; }
-.suggestions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.suggestions button { font-size: 10px; padding: 7px; border: 1px solid #cee2e6; background: white; border-radius: 6px; color: #245260; }
-.chat-input { display: flex; align-items: center; gap: 7px; border: 1px solid #dce7ea; border-radius: 8px; padding: 0 11px; background: white; height: 38px; margin-top: 8px; }
-.chat-input input { border: 0; outline: 0; background: transparent; flex: 1; font-size: 11px; }
-.dlg-member-list { display: grid; gap: 8px; max-height: 320px; overflow-y: auto; }
-.dlg-member { display: grid; grid-template-columns: 40px 140px 1fr; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #e0eaec; border-radius: 8px; }
-.dlg-member img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
-.dlg-member b, .dlg-member small { display: block; }
-.dlg-member small { font-size: 10px; color: #7a8d95; }
-.dlg-member p { margin: 0; font-size: 11px; color: #4a5f68; }
-.dlg-milestones { display: grid; gap: 6px; }
-.dlg-milestones > div { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: #f7fafb; }
-.dlg-milestones .done { background: var(--state-ok-bg); }
-.dlg-milestones .current { background: #eef7f8; }
-.dlg-milestones span { font-weight: 700; color: #16848a; }
-.dlg-milestones b { font-size: 12px; color: #3d5560; }
-.dlg-milestones small { font-size: 10px; color: #7a8d95; }
-.dlg-note-row { display: flex; align-items: center; gap: 8px; padding: 9px 4px; border-bottom: 1px solid #e7eef0; font-size: 12px; color: #3d5560; }
-.dlg-note { margin: 12px 0 0; font-size: 11px; color: #8a9ba2; }
+.title-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.title-links { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
+.crumb { font-size: 12px; color: var(--muted); }
+.back-link { font-size: 13px; text-decoration: none; font-weight: 600; }
+.project-title h1 { font-size: 22px; margin: 10px 0 10px; color: var(--ink); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.status-pill { font-style: normal; font-size: 11px; color: #168678; background: #e7f6f2; border-radius: 999px; padding: 3px 10px; font-weight: 600; }
+.project-meta { display: flex; gap: 10px 24px; flex-wrap: wrap; font-size: 12px; color: var(--body); }
+.project-meta span { display: inline-flex; gap: 5px; align-items: center; }
+.project-meta svg { color: var(--teal); }
+.project-meta b { color: var(--head); font-weight: 600; }
+
+.project-archive { margin-bottom: 14px; }
+.project-archive > summary { cursor: pointer; color: var(--deep); font-weight: 600; padding: 10px 0; }
+
+.project-message { padding: 16px 20px; }
 </style>

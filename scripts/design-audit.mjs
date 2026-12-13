@@ -6,7 +6,7 @@
    ============================================================ */
 import { chromium } from "playwright";
 
-const exe = "D:/dev/caches/playwright/chromium-1234/chrome-win64/chrome.exe";
+const exe = process.env.CHROMIUM_PATH || undefined;
 const BASE = "http://127.0.0.1:4173";
 
 const routes = [
@@ -24,24 +24,32 @@ const routes = [
   ["voice", "/#/student/voice"],
   ["map", "/#/student/map"],
   ["layer1", "/#/student/layer1"],
-  ["review", "/#/mentor/review"],
-  ["people", "/#/admin/people"],
+  ["week", "/#/mentor/week", 1],
+  ["review", "/#/mentor/review", 1],
+  ["students", "/#/mentor/students", 1],
+  ["registrations", "/#/mentor/registrations", 1],
+  ["people", "/#/mentor/resources/people", 1],
+  ["system", "/#/mentor/system", 2],
 ];
 
 const browser = await chromium.launch({ executablePath: exe, headless: true });
-const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
-
-await page.goto(`${BASE}/#/login`);
-await page.waitForTimeout(700);
-await page.locator(".demo-item").first().click({ force: true });
-await page.waitForURL("**/#/student/home");
-await page.waitForTimeout(1000);
+let page;
+let currentAccount;
 
 const report = {};
 
-for (const [name, route] of routes) {
+for (const [name, route, account = 0] of routes) {
+  if (currentAccount !== account) {
+    await page?.close();
+    page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.goto(`${BASE}/#/login`);
+    await page.locator(".demo-item").nth(account).click();
+    await page.waitForURL(account === 0 ? "**/#/student/home" : "**/#/mentor/week");
+    currentAccount = account;
+  }
   await page.goto(`${BASE}${route}`);
   await page.waitForTimeout(900);
+  if (page.url() !== BASE + route) throw new Error(`${name} 未进入目标路由，实际为 ${page.url()}`);
 
   const m = await page.evaluate(() => {
     const vis = (el) => {
