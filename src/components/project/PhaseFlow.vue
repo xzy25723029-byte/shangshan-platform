@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { innovationApi } from "../../api/innovation";
 import { useAuthStore } from "../../stores/auth";
-import { PHASES, CLOSED, phaseStepState, phaseName, nextPhase, readiness, formatDay, formatTime } from "../../features/projects/lifecycle";
+import { PHASES, isArchived, phaseStepState, phaseName, nextPhase, readiness, formatDay, formatTime } from "../../features/projects/lifecycle";
 import { Check, CheckCircle, CircleDashed, Flag, Clock, WarningCircle, CalendarDots, PaperPlaneRight } from "@/icons";
 
 const props = defineProps({
@@ -13,11 +13,11 @@ const auth = useAuthStore();
 const call = innovationApi(auth.user);
 
 const current = computed(() => props.project.phase || "initiation");
-const closed = computed(() => current.value === CLOSED);
+const closed = computed(() => isArchived(props.project));
 const next = computed(() => nextPhase(current.value));
 const checks = computed(() => readiness(props.project));
 const unmet = computed(() => checks.value.filter(c => !c.ok && !c.optional));
-const awaitingApproval = computed(() => unmet.value.some(c => c.requiredForAdvance));
+const blocked = computed(() => unmet.value.some(c => c.requiredForAdvance));
 const request = computed(() => props.project.phase_request);
 const myRequest = computed(() => request.value?.by_id === auth.user?.id);
 const unavailable = computed(() => !!props.project.lifecycle_unavailable);
@@ -102,7 +102,7 @@ async function saveDates() {
       </div>
     </header>
 
-    <ol class="phase-steps" aria-label="大创五阶段">
+    <ol v-if="!unavailable" class="phase-steps" aria-label="大创五阶段">
       <li v-for="step in steps" :key="step.key" :class="['phase-step', step.state]" :aria-current="step.state === 'current' ? 'step' : undefined">
         <span class="dot">
           <Check v-if="step.state === 'done'" :size="16" weight="bold" />
@@ -117,7 +117,7 @@ async function saveDates() {
       </li>
     </ol>
 
-    <form v-if="editingDates" class="innovation-form phase-dates" aria-label="设置阶段计划" @submit.prevent="saveDates">
+    <form v-if="editingDates && !closed" class="innovation-form phase-dates" aria-label="设置阶段计划" @submit.prevent="saveDates">
       <fieldset :disabled="busy">
         <div class="innovation-fields">
           <label v-for="phase in PHASES" :key="phase.key">{{ phase.name }}计划完成
@@ -174,9 +174,9 @@ async function saveDates() {
           <label class="ic-field">确认意见 / 修改建议
             <textarea v-model="note" class="ic-input" rows="3" maxlength="1000" :placeholder="`对进入「${phaseName(next)}」的意见；暂不进入时请写明需要完善的内容`" />
           </label>
-          <p v-if="awaitingApproval" class="ic-muted">当前阶段的最新正式提交经指导导师审核通过后，方可确认进入下一阶段。</p>
+          <p v-if="blocked" class="ic-muted">{{ current === "initiation" ? "请先确定学生负责人，再确认进入开题。" : "当前阶段的最新正式提交经指导导师审核通过后，方可确认进入下一阶段。" }}</p>
           <div class="innovation-actions">
-            <button type="button" class="btn" :disabled="busy || awaitingApproval" @click="decide(true)">确认进入「{{ phaseName(next) }}」</button>
+            <button type="button" class="btn" :disabled="busy || blocked" @click="decide(true)">确认进入「{{ phaseName(next) }}」</button>
             <button type="button" class="btn warm" :disabled="busy" @click="decide(false)">暂不进入，反馈意见</button>
           </div>
         </template>

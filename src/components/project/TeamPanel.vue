@@ -1,13 +1,14 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { innovationApi } from "../../api/innovation";
 import { useAuthStore } from "../../stores/auth";
-import { formatTime } from "../../features/projects/lifecycle";
+import { isArchived, formatTime } from "../../features/projects/lifecycle";
 import ProjectSetupForm from "./ProjectSetupForm.vue";
+import StudentOwnerSelect from "./StudentOwnerSelect.vue";
 import { UsersThree, Plus, MagnifyingGlass, PencilSimple, X, PaperPlaneRight, Clock } from "@/icons";
 
 const props = defineProps({ project: { type: Object, required: true } });
-const emit = defineEmits(["changed"]);
+const emit = defineEmits(["changed", "jump-opening-team"]);
 const auth = useAuthStore();
 const call = innovationApi(auth.user);
 
@@ -16,9 +17,12 @@ const pendingInvites = computed(() => (props.project.invitations || []).filter(i
 const pastInvites = computed(() => (props.project.invitations || []).filter(i => i.status !== "pending"));
 const recorder = computed(() => props.project.members.find(m => m.id === props.project.recorder_id));
 const inviteStatus = { accepted: "已加入", declined: "已婉拒", revoked: "已撤回" };
-const roleSuggestions = ["记录人", "实验负责人", "文献负责人", "数据负责人", "模型负责人", "设备负责人", "答辩主讲", "成员"];
+const roleOptions = ["成员", "实验负责人", "文献负责人", "数据负责人", "模型负责人", "设备负责人", "答辩主讲"];
 
 const mode = ref("");
+const archived = computed(() => isArchived(props.project));
+const rolesOnly = computed(() => props.project.phase === "opening" && !archived.value);
+watch(archived, locked => { if (locked) mode.value = ""; });
 const busy = ref(false);
 const error = ref("");
 const notice = ref("");
@@ -78,17 +82,44 @@ async function sendInvites() {
 
 /* ---------- 成员与分工 ---------- */
 const team = ref(null);
+const needsSuccessor = computed(() => props.project.can_manage && !!props.project.owner_id && !team.value?.owner_id);
 function startTeam() {
   mode.value = "team";
+  error.value = notice.value = "";
   team.value = {
     owner_id: props.project.owner_id || "",
     recorder_id: props.project.recorder_id || "",
     rhythm: props.project.rhythm || "",
-    members: props.project.members.map(m => ({ id: m.id, name: m.name, role: m.role === "负责人" ? "" : m.role || "", duty: m.duty || "" })),
+    members: props.project.members.map(({ id, name, role, duty }) => {
+      const current = !role || role === "负责人" ? "成员" : role;
+      const preset = roleOptions.includes(current);
+      return { id, name, role: preset ? current : "", customRole: preset ? "" : current, duty: duty || "" };
+    }),
   };
 }
+// 负责人只由 owner_id 决定。切换人选时保留每位成员在本次编辑中填写的角色。
+function changeRole(member, role) {
+  if (role === "负责人") {
+    if (props.project.can_manage) team.value.owner_id = member.id;
+    return;
+  }
+  if (member.id === team.value.owner_id) {
+    if (!props.project.can_manage || team.value.members.length === 1) return;
+    team.value.owner_id = "";
+  }
+  member.role = role;
+}
 async function saveTeam() {
-  if (await act("save_team", team.value)) { mode.value = ""; notice.value = "团队分工已保存。"; }
+  if (needsSuccessor.value) return;
+  const { owner_id, recorder_id, rhythm } = team.value;
+  const members = team.value.members.map(({ id, role, customRole, duty }) => ({
+    id, role: id === owner_id ? "负责人" : role || customRole.trim(), ...(!rolesOnly.value && { duty }),
+  }));
+  const work = rolesOnly.value ? { roles_only: true } : { recorder_id, rhythm };
+  if (await act("save_team", { owner_id, ...work, members })) {
+    mode.value = "";
+    notice.value = rolesOnly.value ? "成员角色已保存。" : "团队分工已保存。";
+  }
 }
 const removing = ref("");
 async function remove(member) {
@@ -103,11 +134,18 @@ async function remove(member) {
     <header class="ic-section-head">
       <div>
         <h2><UsersThree :size="18" />课题群组与团队分工</h2>
-        <p>导师创建群组并邀请学生账号；学生接受邀请后加入，首位加入者默认为负责人，可随时调整。</p>
+        <p v-if="archived">课题已结项，成员和分工已锁定。</p>
+        <p v-else-if="rolesOnly">开题期间，在这里管理成员和角色。记录人、具体分工和沟通节奏由组内学生在开题工作区填写。</p>
+        <p v-else-if="!project.can_manage">学生负责人可以调整分工。更换负责人请联系课题指导导师。</p>
+        <p v-else-if="!project.members.length">可直接分配成员，或邀请学生加入。首位接受邀请的学生默认为负责人。</p>
+        <p v-else-if="project.members.length === 1">组内只有一名学生。更换负责人请在「分配课题成员」中选择新负责人并保存。</p>
+        <p v-else-if="mode === 'team'">从下拉菜单选择角色，或在接任人旁点击「设为负责人」。保存分工后生效。</p>
+        <p v-else>在「调整分工」中更换组内负责人。要指定组外学生，请用「分配课题成员」。</p>
       </div>
-      <div v-if="!mode && project.phase !== 'closed'" class="innovation-actions">
+      <div v-if="!mode && !archived" class="innovation-actions">
         <button v-if="project.can_manage" type="button" class="btn small" @click="startInvite"><Plus :size="14" />邀请学生</button>
-        <button v-if="canEditTeam && project.members.length" type="button" class="btn ghost small" @click="startTeam"><PencilSimple :size="14" />调整分工</button>
+        <button v-if="rolesOnly" type="button" class="btn ghost small" @click="emit('jump-opening-team')">{{ project.can_submit ? "填写开题分工" : "查看开题分工" }}</button>
+        <button v-if="canEditTeam && project.members.length" type="button" class="btn ghost small" @click="startTeam"><PencilSimple :size="14" />{{ rolesOnly ? "调整角色" : "调整分工" }}</button>
         <button v-if="project.can_manage" type="button" class="btn ghost small" @click="mode = 'assign'">分配课题成员</button>
       </div>
     </header>
@@ -145,39 +183,54 @@ async function remove(member) {
     <form v-if="mode === 'team'" class="innovation-form" aria-label="调整团队分工" @submit.prevent="saveTeam">
       <fieldset :disabled="busy">
         <div class="innovation-fields">
-          <label v-if="project.can_manage">学生负责人
-            <select v-model="team.owner_id">
-              <option value="">待确定</option>
-              <option v-for="m in team.members" :key="m.id" :value="m.id">{{ m.name }}</option>
-            </select>
-          </label>
-          <label>记录人
+          <StudentOwnerSelect v-if="project.can_manage" v-model="team.owner_id"
+            :students="project.members" members-only :disabled="busy" />
+          <label v-if="!rolesOnly">记录人
             <select v-model="team.recorder_id">
               <option value="">待确定</option>
               <option v-for="m in team.members" :key="m.id" :value="m.id">{{ m.name }}</option>
             </select>
           </label>
         </div>
-        <table class="ic-table">
+        <table class="ic-table team-roles">
           <thead><tr><th>成员</th><th>角色</th><th>具体分工</th></tr></thead>
           <tbody>
             <tr v-for="m in team.members" :key="m.id">
               <td><b>{{ m.name }}</b></td>
               <td>
-                <span v-if="m.id === (project.can_manage ? team.owner_id : project.owner_id)" class="ic-badge teal">负责人</span>
-                <input v-else v-model.trim="m.role" class="ic-input" list="team-roles" maxlength="30" :aria-label="`${m.name}的角色`" placeholder="成员" />
+                <span v-if="!project.can_manage && m.id === project.owner_id" class="ic-badge teal">负责人</span>
+                <template v-else>
+                  <div class="role-picker">
+                    <select :value="m.id === team.owner_id ? '负责人' : m.role" :aria-label="`${m.name}的角色`"
+                      :class="{ 'lead-role': m.id === team.owner_id }"
+                      :disabled="m.id === team.owner_id && team.members.length === 1"
+                      @change="changeRole(m, $event.target.value)">
+                      <option v-if="project.can_manage" value="负责人">负责人</option>
+                      <option v-for="role in roleOptions" :key="role" :value="role">{{ role }}</option>
+                      <option value="">自定义角色</option>
+                    </select>
+                    <button v-if="project.can_manage && m.id !== team.owner_id" type="button" class="text-link"
+                      :aria-label="`设为负责人：${m.name}`" @click="team.owner_id = m.id">设为负责人</button>
+                  </div>
+                  <input v-if="m.id !== team.owner_id && !m.role" v-model="m.customRole" class="ic-input custom-role"
+                    :aria-label="`${m.name}的自定义角色`" required maxlength="30" placeholder="输入自定义角色"
+                    pattern="(?!\s*(学生)?负责人\s*$).*\S.*" title="请填写角色名称，负责人由指导导师指定" />
+                </template>
               </td>
-              <td><input v-model.trim="m.duty" class="ic-input" maxlength="200" :aria-label="`${m.name}的分工`" placeholder="负责的具体工作" /></td>
+              <td>
+                <span v-if="rolesOnly">{{ project.members.find(person => person.id === m.id)?.duty || "待学生填写" }}</span>
+                <input v-else v-model.trim="m.duty" class="ic-input" maxlength="200" :aria-label="`${m.name}的分工`" placeholder="负责的具体工作" />
+              </td>
             </tr>
           </tbody>
         </table>
-        <datalist id="team-roles"><option v-for="r in roleSuggestions" :key="r" :value="r" /></datalist>
-        <label>后续沟通节奏
+        <label v-if="!rolesOnly">后续沟通节奏
           <textarea v-model.trim="team.rhythm" rows="2" maxlength="500" placeholder="例如：每周三晚组会；每两周向导师汇报；记录人会后 24 小时内上传纪要" />
         </label>
         <div class="innovation-actions">
-          <button type="submit" class="btn">保存分工</button>
+          <button type="submit" class="btn" :disabled="needsSuccessor">{{ rolesOnly ? "保存角色" : "保存分工" }}</button>
           <button type="button" class="btn ghost" @click="mode = ''">取消</button>
+          <span v-if="needsSuccessor" class="ic-alert" role="status">请先为一名成员选择「负责人」再保存。</span>
         </div>
       </fieldset>
     </form>
@@ -197,7 +250,7 @@ async function remove(member) {
             </span>
             <p>{{ m.duty || "分工待落实" }}</p>
           </div>
-          <button v-if="project.can_manage && project.phase !== 'closed'" type="button" class="text-link remove" :aria-label="`移除 ${m.name}`" :disabled="busy" @click="remove(m)">
+          <button v-if="project.can_manage && !archived" type="button" class="text-link remove" :aria-label="`移除 ${m.name}`" :disabled="busy" @click="remove(m)">
             <template v-if="removing === m.id">确认移除</template><X v-else :size="14" />
           </button>
         </article>
@@ -213,7 +266,7 @@ async function remove(member) {
       <ul class="innovation-list">
         <li v-for="invite in pendingInvites" :key="invite.id">
           <span><Clock :size="14" /> <b>{{ invite.student_name }}</b> · 等待回复 · {{ formatTime(invite.created_at) }}</span>
-          <button type="button" class="text-link" :disabled="busy" :aria-label="`撤回对 ${invite.student_name} 的邀请`" @click="act('revoke_invite', { id: invite.id })">撤回</button>
+          <button v-if="!archived" type="button" class="text-link" :disabled="busy" :aria-label="`撤回对 ${invite.student_name} 的邀请`" @click="act('revoke_invite', { id: invite.id })">撤回</button>
         </li>
         <li v-for="invite in pastInvites" :key="invite.id" class="past">
           <span><b>{{ invite.student_name }}</b> · {{ inviteStatus[invite.status] }} · {{ formatTime(invite.responded_at || invite.created_at) }}</span>
@@ -227,6 +280,19 @@ async function remove(member) {
 </template>
 
 <style scoped>
+.team-roles td { vertical-align: middle; }
+.role-picker { display: flex; align-items: center; gap: 12px; }
+.role-picker select { flex: 1; min-width: 0; cursor: pointer; }
+.role-picker select:disabled { cursor: not-allowed; }
+table.team-roles .role-picker select.lead-role {
+  background: var(--teal-pale); border-color: var(--teal2); color: var(--teal); font-weight: 600;
+}
+.role-picker button { flex: none; font-size: 12px; }
+.custom-role { margin-top: 6px; }
+@media (min-width: 761px) {
+  .team-roles th:nth-child(2) { width: 40%; }
+  .team-roles th:last-child { width: 44%; }
+}
 .member-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
 .member-card {
   position: relative; display: grid; grid-template-columns: 40px 1fr; gap: 10px; padding: 12px; border-radius: 10px;

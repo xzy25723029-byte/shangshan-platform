@@ -12,6 +12,13 @@
 - 在 Actions 中打开最新 main 运行，确认 `production` 的站点检查、迁移检查、匿名权限验证和发布步骤均成功。若只有构建通过而发布步骤显示跳过，请核对 `DEPLOY_ENABLED` 和分支。
 - 轮换凭据时，在 production 环境更新同名 Secret，完成 GitHub 要求的身份验证，核对保存时间，并用手动部署验证新凭据。令牌只保存到环境密钥，日志、工单和前端配置均不要填写令牌。若令牌泄露，先在签发平台作废。
 
+### 师生长期访问
+
+1. 向学校申请独立子域名，确认学校允许接入现有腾讯云项目，并核对适用的备案和接入要求。按[域名接入说明](https://edgeone.cloud.tencent.com/pages/document/175191809682923520)在项目「域名管理」中添加该子域名，关联生产环境。将控制台实际给出的 CNAME 目标和所需验证记录交给校方 DNS 管理员。等待解析和 HTTPS 证书生效，用无痕窗口分别测试校园网和手机网络。请勿将带有临时预览凭证的地址用作 CNAME 或长期入口。
+2. 在 Supabase 的 [URL Configuration](https://supabase.com/dashboard/project/laubllxgksvoyugnqxcr/auth/url-configuration) 中将 Site URL 设置为正式 HTTPS 根地址，将相同地址加入 Redirect URLs。前端注册、重发确认邮件和改绑邮箱均使用当前站点的域名及路径，不含 `#/login`。参见 [Supabase 回跳说明](https://supabase.com/docs/guides/auth/redirect-urls)。
+3. 开启注册邮件确认时，接入学校或其他已授权的[自定义 SMTP 服务](https://supabase.com/docs/guides/auth/auth-smtp)。默认发信服务限制收件人为 Supabase 项目团队成员。用获准的普通师生测试邮箱验证收信、回到正式站和人工审核。确认邮件与导师审核是两个独立步骤。
+4. 如果启用企业微信，核对 `PLATFORM_BASE_URL` 及实际通知中的链接。正式站点使用原有 Supabase 账号和数据。本地浏览器里的演示账号、示例课题和文件不会随网站发布上传。
+
 ### 首次开放注册
 
 1. 负责人本人先注册账号，核对已确认邮箱、本人身份和 Auth UID。由有权操作生产库的人员按[首位负责人初始化脚本](../supabase/operations/bootstrap_platform_owner.sql)执行一次。没有指定人选时保留空缺，部署不会自动提权。
@@ -30,6 +37,14 @@
 2. 运行 `npm ci`、`npm run db:check`、`npm run build` 和 `npm run deploy:check`。PR 在临时库中验证新装和升级，不读取生产凭据。
 3. 开启自动发布后，合并到 main 会校验公开配置、构建、核对 EdgeOne 项目、检查迁移历史与 CLI 预演，按需执行新增 SQL，再检查匿名访问并上传 dist。只改页面时，迁移清单为空，跳过数据库写入。
 4. 发布串行运行。数据库和网站之间没有共同事务。先增加兼容的字段，等新旧客户端均可切换后再另行清理。数据库成功而发布失败时，旧网站仍可能在服务。检查实际状态，修复问题后按同一个 main 提交重新发布。不要清空迁移历史、重跑安装脚本或自动回滚业务数据。
+
+### 运行期间修复问题与回退
+
+1. 记录出错时间、账号角色、页面、操作步骤、预期与实际结果。截图遮住学生信息、邮件链接和凭据。遇到误写数据或越权，先控制受影响的操作并保留排查证据。
+2. 从正式仓库最新的 `main` 新建修复分支，补上能复现问题的测试，修复后提交 PR。大创流程可在本地演示构建后运行 `npm run qa:lifecycle` 和 `npm run qa:manual`。合并前检查 PR 的 `verify`。合并后在 [Actions](https://github.com/xzy25723029-byte/shangshan-platform/actions/workflows/release.yml) 对照提交号检查 `production`，确认数据库检查和 EdgeOne 发布步骤都成功且未被跳过。
+3. 在原网址复验故障步骤。用 `CLOUD_URL` 指向稳定网址执行 `npm run verify:cloud` 只能验证公开登录和注册入口，登录后权限、真实收信、附件读写需另行测试。记录修复提交号和 EdgeOne 部署版本。
+4. 仅涉及前端时，可发起[还原 PR](https://docs.github.com/zh/pull-requests/how-tos/merge-and-close-pull-requests/reverting-a-pull-request)。紧急恢复时可将 [EdgeOne 生产部署切回可用的历史版本](https://cloud.tencent.com/document/api/1847/141598)，并在 GitHub 同步修复，避免下次发布重新引入故障。先核对该版本与现有数据库接口兼容。
+5. 涉及数据库时保留已合并的迁移文件，另加修复迁移或兼容代码。工作流会阻止删除或修改历史迁移。回退前端不会撤销数据库写入。例如开题权限收紧后，旧版导师编辑页面会被数据库拒绝，宜保留权限限制并向前修复界面。不要重置正式库或用全量安装脚本覆盖线上数据。
 
 ## 生产配置
 

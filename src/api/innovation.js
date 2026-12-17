@@ -6,7 +6,7 @@ import { emptyOpening } from "../features/projects/lifecycle";
 /* 0010 迁移新增的全流程操作，走 innovation_lifecycle RPC；其余沿用 0009 的 innovation_workflow */
 const lifecycleOps = new Set([
   "my_invitations", "search_students", "invite", "revoke_invite", "respond_invite", "remove_member", "save_team",
-  "save_opening", "post_discussion", "request_advance", "cancel_request", "decide_advance", "save_phase_dates",
+  "save_opening", "add_opening_suggestion", "post_discussion", "request_advance", "cancel_request", "decide_advance", "save_phase_dates",
   "save_achievement", "delete_achievement", "create_group",
 ]);
 
@@ -20,6 +20,16 @@ async function rpc(name, operation, payload) {
   const { data, error } = await supabase.rpc(name, { operation, payload });
   if (error) throw error;
   return data;
+}
+
+// 只有旧库确实缺少流程函数时才降级。网络中断或权限变化不能把课题重置为“立项”。
+async function readLifecycle(operation, payload) {
+  try {
+    return await rpc("innovation_lifecycle", operation, payload);
+  } catch (error) {
+    if (error.code === "PGRST202") return operation === "detail" ? lifecycleFallback() : [];
+    throw new Error("暂时无法读取课题阶段，请重试。", { cause: error });
+  }
 }
 
 export function innovationApi(user) {
@@ -41,14 +51,14 @@ export function innovationApi(user) {
       const base = await rpc("innovation_workflow", "detail", payload);
       if (!base) return base;
       // 未执行 0010 迁移时仍可查看课题，但阶段流程以只读占位展示。
-      const extra = await rpc("innovation_lifecycle", "detail", payload).catch(() => lifecycleFallback());
-      return { ...base, ...(extra || lifecycleFallback()) };
+      const extra = await readLifecycle("detail", payload);
+      return extra ? { ...base, ...extra } : null;
     }
     if (operation === "list") {
       const list = await rpc("innovation_workflow", "list", payload);
-      const extra = await rpc("innovation_lifecycle", "list", payload).catch(() => []);
-      const byId = new Map((extra || []).map(row => [row.id, row]));
-      return list.map(row => ({ phase: "initiation", ...row, ...byId.get(row.id) }));
+      const extra = await readLifecycle("list", payload);
+      const byId = new Map(extra.map(row => [row.id, row]));
+      return list.map(row => ({ ...row, ...(byId.get(row.id) || { lifecycle_unavailable: true }) }));
     }
     return rpc("innovation_workflow", operation, payload);
   };

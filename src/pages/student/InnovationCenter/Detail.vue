@@ -2,6 +2,8 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { innovationApi } from "../../../api/innovation";
+import { useMock } from "../../../api";
+import DemoProjectGuide from "../../../components/project/DemoProjectGuide.vue";
 import { useAuthStore } from "../../../stores/auth";
 import { useAppStore } from "../../../stores/app";
 import { PHASES, CLOSED, phaseName, phaseIndex } from "../../../features/projects/lifecycle";
@@ -114,6 +116,7 @@ function jumpTeam() {
 
 <template>
   <div v-if="project" class="project-page">
+    <DemoProjectGuide v-if="useMock && !auth.isFormal()" :project="project" />
     <p v-if="loadError" class="ic-notice warm" role="alert">刷新课题失败。<button type="button" class="text-link" @click="loadProject">重试</button></p>
 
     <header class="card project-title" style="background-image: linear-gradient(95deg, #ffffff 42%, rgba(242, 249, 248, 0.82) 72%, rgba(255, 255, 255, 0.45)), url(/assets/hero-water-city.png)">
@@ -129,7 +132,7 @@ function jumpTeam() {
       <h1>
         {{ project.name }}
         <em class="ic-badge" :class="project.phase === CLOSED || project.status === 'archived' ? 'ok' : 'teal'">
-          {{ phaseName(project.phase) }}
+          {{ project.lifecycle_unavailable ? "阶段信息暂不可用" : phaseName(project.phase) }}
         </em>
         <em class="status-pill">{{ project.status === "archived" ? "已归档" : "进行中" }}</em>
       </h1>
@@ -153,7 +156,8 @@ function jumpTeam() {
     <PhaseFlow :project="project" @changed="loadProject" @locate="locateCheck" />
 
     <div id="team-panel" tabindex="-1">
-      <TeamPanel :key="'team-' + project.id" :project="project" @changed="loadProject" />
+      <TeamPanel :key="'team-' + project.id + '-' + project.phase" :project="project" @changed="loadProject"
+        @jump-opening-team="locateCheck({ target: 'opening-workspace', section: 'team' })" />
     </div>
 
     <OpeningWorkspace
@@ -212,13 +216,14 @@ function jumpTeam() {
   </div>
   <div v-else class="card project-message">
     <p v-if="loading" role="status">正在读取课题…</p>
-    <p v-else-if="loadError" role="alert">暂时无法读取课题，请返回列表后重试。</p>
+    <p v-else-if="loadError" role="alert">暂时无法读取课题。<button type="button" class="text-link" @click="loadProject">重试</button></p>
     <p v-else>无法访问此课题。</p>
     <router-link v-if="!loading" :to="back">返回大创中心</router-link>
   </div>
 </template>
 
 <style scoped>
+#opening-workspace, #team-panel, #stage-materials { scroll-margin-top: 84px; }
 .project-title {
   padding: 16px 22px 18px;
   margin-bottom: 14px;

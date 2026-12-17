@@ -42,7 +42,11 @@ try {
   await button(page, "新建课题").click();
   const form = page.getByRole("form", { name: "创建课题" });
   await form.getByLabel("课题名称").fill("摘要编辑验收课题");
-  await form.getByLabel("学生负责人").selectOption("u1");
+  const owner = form.getByRole("combobox", { name: "学生负责人", exact: true });
+  await owner.click();
+  await owner.fill("李明远");
+  await page.getByRole("option", { name: /^李明远/ }).click();
+  await form.locator(".owner-field").getByText("李明远").waitFor();
   await button(form, "创建课题").click();
   await button(card(page), "填写摘要").waitFor();
   const id = new URL(page.url()).hash.split("/").at(-1);

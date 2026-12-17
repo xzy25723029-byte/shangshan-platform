@@ -2,11 +2,13 @@
 import { computed, ref } from "vue";
 import { innovationApi } from "../../api/innovation";
 import { useAuthStore } from "../../stores/auth";
+import { isArchived } from "../../features/projects/lifecycle";
 import { SquaresFour, Plus } from "@/icons";
 
 const props = defineProps({ project: { type: Object, required: true } });
 const emit = defineEmits(["changed"]);
 const call = innovationApi(useAuthStore().user);
+const archived = computed(() => isArchived(props.project));
 const statuses = { todo: "待开始", in_progress: "进行中", done: "已完成" };
 const columns = computed(() => Object.entries(statuses).map(([status, name]) => ({
   status, name, tasks: props.project.tasks.filter((task) => task.status === status),
@@ -63,11 +65,11 @@ async function changeStatus(task, event) {
     <header class="ic-section-head">
       <div>
         <h2><SquaresFour :size="18" />任务看板</h2>
-        <p>拆解阶段具体行动项，责任到人、清晰推进。</p>
+        <p>{{ archived ? "课题已归档，可查阅任务和完成情况。" : "拆解阶段具体行动项，责任到人、清晰推进。" }}</p>
       </div>
-      <button v-if="project.can_manage && !form" type="button" class="btn ghost small" @click="edit()"><Plus :size="14" />新建任务</button>
+      <button v-if="!archived && project.can_manage && !form" type="button" class="btn ghost small" @click="edit()"><Plus :size="14" />新建任务</button>
     </header>
-    <form v-if="form" class="innovation-form" aria-label="编辑任务" @submit.prevent="saveTask">
+    <form v-if="form && !archived" class="innovation-form" aria-label="编辑任务" @submit.prevent="saveTask">
       <fieldset :disabled="saving">
         <label>任务名称 <input v-model.trim="form.name" required maxlength="120" /></label>
         <div class="innovation-fields">
@@ -105,7 +107,7 @@ async function changeStatus(task, event) {
           <h4>{{ task.title }}</h4>
           <small v-if="task.stage_id">{{ project.stages.find((stage) => stage.id === task.stage_id)?.name }}</small>
           <span>{{ task.assignee_name || "待分配" }}<template v-if="task.due_date"> · 截止 {{ task.due_date }}</template></span>
-          <div v-if="task.can_update" class="innovation-actions">
+          <div v-if="task.can_update && !archived" class="innovation-actions">
             <select :value="task.status" :aria-label="`${task.title}的任务状态`" :disabled="saving" @change="changeStatus(task, $event)">
               <option v-for="(label, status) in statuses" :key="status" :value="status">{{ label }}</option>
             </select>

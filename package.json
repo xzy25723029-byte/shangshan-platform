@@ -6,6 +6,7 @@
   "description": "上善若水 · 本科生科研素养实训平台（第一期）",
   "scripts": {
     "dev": "vite",
+    "demo:innovation": "node scripts/serve-innovation-demo.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "db:bundle": "node scripts/database.mjs --bundle",
@@ -19,6 +20,7 @@
     "lint": "eslint src",
     "qa": "node scripts/qa-smoke.mjs",
     "qa:lifecycle": "node scripts/qa-innovation-lifecycle.mjs",
+    "qa:manual": "node scripts/qa-innovation-manual.mjs",
     "verify": "esbuild scripts/verify-chat-payload.mjs --bundle --platform=node --format=esm --outfile=node_modules/.cache/ss-verify.mjs && node node_modules/.cache/ss-verify.mjs",
     "matrix": "node scripts/matrix-check.mjs",
     "audit": "node scripts/ui-audit.mjs",

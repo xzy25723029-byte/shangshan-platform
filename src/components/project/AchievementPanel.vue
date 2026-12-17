@@ -70,7 +70,7 @@ async function remove(entry) {
       <button v-if="editable && !form" type="button" class="btn small" @click="edit()"><Plus :size="14" />登记成果</button>
     </header>
 
-    <form v-if="form" class="innovation-form" aria-label="登记成果" @submit.prevent="save">
+    <form v-if="form && editable" class="innovation-form" aria-label="登记成果" @submit.prevent="save">
       <fieldset :disabled="saving">
         <div class="innovation-fields">
           <label>成果类别

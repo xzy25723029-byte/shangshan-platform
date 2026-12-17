@@ -105,7 +105,23 @@ try {
       name: "其他老师的学生", id: "must-not-create", mentor_id: admin.id, owner_id: learner.id,
     }), "成员");
     const afterTransfer = await call(mentor, "detail", { project_id: id });
+    // 个人导师调配后，开题原稿和建议仍以该课题的组员、指导导师为准。
+    const plan = { project_id: id, revision: 0, literature: "学生文献记录" };
+    const suggestion = { project_id: id, revision: 1, section: "research", field: "literature", content: "请列明文献来源" };
+    await expectDenied(call(learner, "save_opening", plan), "仅在开题阶段");
+    await call(mentor, "decide_advance", { project_id: id, expected_phase: "initiation", approve: true });
+    await expectDenied(call(mentor, "save_opening", plan), "只有课题组学生");
+    await expectDenied(call(mentor, "save_team", { project_id: id, rhythm: "改动学生分工" }), "开题工作区");
+    await call(learner, "save_opening", plan);
+    await expectDenied(call(learner, "add_opening_suggestion", suggestion), "只有本课题指导导师");
+    await expectDenied(call(advisor, "add_opening_suggestion", suggestion), "无法访问");
+    await expectDenied(call(mentor, "add_opening_suggestion", { ...suggestion, revision: 0 }), "方案已更新");
+    await expectDenied(call(mentor, "add_opening_suggestion", { ...suggestion, field: "objectives" }), "有效的开题栏目");
+    await call(mentor, "add_opening_suggestion", suggestion);
+    const updated = await call(learner, "detail", { project_id: id });
     return {
+      feedback: [updated.opening.revision, updated.opening.literature, updated.opening_suggestions.length,
+        updated.opening_suggestions[0].author_id === mentor.id, updated.discussions.length],
       mentorsBefore, mentorsAfter, teacherId: teacher.id,
       legacyAssigned: assignedLegacy.mentorId === advisor.id && assignedLegacy.status === "pending",
       canManagePlatform: mentor.canManagePlatform,
@@ -124,6 +140,7 @@ try {
     };
   });
   assert.equal(result.canManagePlatform, false);
+  assert.deepEqual(result.feedback, [1, "学生文献记录", 1, true, 0]);
   assert.equal(result.otherProject, null, "平台账号管理权限不能跨课题查看材料");
   assert.equal(result.legacyAssigned, true);
   assert.equal(result.assigned, true);

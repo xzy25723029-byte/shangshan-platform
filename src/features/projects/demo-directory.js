@@ -1,15 +1,9 @@
 import { projects } from "../../data/projects";
-import { demoAccounts, listApprovedDemoProfiles } from "../../api/mock";
+import { demoAccounts, projectDemoStudents, listApprovedDemoProfiles } from "../../api/mock";
 import { PHASES, emptyOpening } from "./lifecycle";
 
-const directory = [
-  ...demoAccounts.map(({ id, name, role, grade, avatar }) => ({ id, name, role, grade, avatar })),
-  ...projects[0].members.map((member, index) => ({ ...member, id: "p1-student-" + index, role: "student", grade: "" })),
-  /* 尚未加入任何课题的学生账号，供导师在立项阶段邀请 */
-  { id: "s-free-1", name: "孙一鸣", role: "student", grade: "环境工程 2023级", avatar: "avatar-3.png" },
-  { id: "s-free-2", name: "钱若溪", role: "student", grade: "给排水科学与工程 2023级", avatar: "avatar-4.png" },
-  { id: "s-free-3", name: "郑可欣", role: "student", grade: "环境科学 2022级", avatar: "avatar-5.png" },
-];
+const directory = [...demoAccounts, ...projectDemoStudents]
+  .map(({ id, name, role, grade, avatar }) => ({ id, name, role, grade, avatar }));
 
 // 示例课题用固定成员初始化。分配和邀请时再合并已审核账号，与其他标签页的审核结果同步。
 export function projectDirectory(mentorId, memberIds) {

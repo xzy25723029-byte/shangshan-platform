@@ -27,6 +27,16 @@ export const demoAccounts = [
   },
 }));
 
+// 课题名单、登录和已保存的邀请共用固定 ID，不把本机注册的账号加入免密入口。
+export const projectDemoStudents = [
+  ...projects[0].members.map(({ name, avatar }, index) => ({ id: "p1-student-" + index, name, avatar })),
+  { id: "s-free-1", name: "孙一鸣", grade: "环境工程 2023级", avatar: "avatar-3.png" },
+  { id: "s-free-2", name: "钱若溪", grade: "给排水科学与工程 2023级", avatar: "avatar-4.png" },
+  { id: "s-free-3", name: "郑可欣", grade: "环境科学 2022级", avatar: "avatar-5.png" },
+].map(student => ({
+  role: "student", status: "approved", mentorId: "u2", grade: "", username: student.id, ...student,
+}));
+
 // 旧内容管理员保留原 ID，只有普通导师权限，不再出现在演示入口中。
 const legacyMentor = {
   id: "u3", username: "content-admin", name: "林晓", role: "mentor", grade: "指导导师", avatar: "avatar-5.png",
@@ -35,7 +45,7 @@ const legacyMentor = {
 
 /* ---------- 内存数据库 ---------- */
 const db = {
-  users: [...demoAccounts, legacyMentor],
+  users: [...demoAccounts, ...projectDemoStudents, legacyMentor],
   oathSigned: false,
   thoughtNotes: [
     { id: "n1", title: "第一次上实验课后的想法", content: "老师说的『数据是什么就是什么』，比我想象的难做到。我看到一组『不好看』的数据时，第一反应是重测——但老师说先记录。", status: "通过", feedback: "记录真实的数据本身就是第一步，你已经开始做了。", createdAt: "2026-07-12" },
