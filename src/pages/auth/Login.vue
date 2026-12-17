@@ -2,8 +2,9 @@
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useAuthStore } from "../../stores/auth";
-import { demoAccounts } from "../../api/mock";
+import { demoAccounts, projectDemoStudents } from "../../api/mock";
 import { api, useMock } from "../../api";
+import { innovationApi } from "../../api/innovation";
 import { SignIn, Flask, EnvelopeSimple, GraduationCap, ChalkboardTeacher } from "@/icons";
 
 const auth = useAuthStore();
@@ -15,6 +16,7 @@ const mode = computed(() => useMock && !["register", "login"].includes(route.que
 const username = ref("limingyuan");
 const password = ref("");
 const submitting = ref(false);
+const selectedStudent = ref("");
 
 /* 注册类型是审核申请，实际权限由数据库中的已审核档案决定。 */
 const email = ref("");
@@ -75,9 +77,24 @@ async function goHome() {
 }
 
 async function loginAs(acc) {
+  if (!useMock || !acc || submitting.value) return;
   submitting.value = true;
-  await auth.loginAs(acc.id);
-  goHome();
+  try {
+    await auth.loginAs(acc.id);
+    if (route.query.demo === "innovation" || (projectDemoStudents.includes(acc) && !route.query.redirect)) {
+      const base = auth.isMentor ? "/mentor/projects" : "/student/project";
+      const id = route.query.project;
+      // 只返回该演示账号有权访问的课题。尚未入组的学生从列表接收邀请。
+      if (typeof id === "string" && /^[a-zA-Z0-9-]+$/.test(id)) {
+        const project = await innovationApi(auth.user)("detail", { project_id: id }).catch(() => null);
+        if (project) return await router.replace(base + "/" + id);
+      }
+      return await router.replace(base);
+    }
+    await goHome();
+  } finally {
+    submitting.value = false;
+  }
 }
 
 function switchMode(next) {
@@ -202,11 +219,19 @@ async function formalSubmit() {
         </div>
 
         <div v-if="testTab === 'demo'" class="demo-list">
+          <p v-if="route.query.demo === 'innovation'" class="demo-tip">选择师生账号继续验收。已入组可返回原课题，未入组请在大创中心接受邀请。</p>
           <button v-for="acc in demoAccounts" :key="acc.id" class="demo-item" :disabled="submitting" @click="loginAs(acc)">
             <img :src="`/assets/${acc.avatar}`" alt="" />
             <span><b>{{ acc.name }}</b><small>{{ roleLabel[acc.role] }} · {{ acc.grade }}</small></span>
             <em :class="{ manager: acc.canManagePlatform }">{{ acc.canManagePlatform ? "平台管理" : roleLabel[acc.role] }}</em>
           </button>
+          <form class="demo-students" @submit.prevent="loginAs(projectDemoStudents.find(s => s.id === selectedStudent))">
+            <select v-model="selectedStudent" aria-label="其他大创演示学生" :disabled="submitting">
+              <option disabled value="">其他大创演示学生</option>
+              <option v-for="student in projectDemoStudents" :key="student.id" :value="student.id">{{ student.name }}</option>
+            </select>
+            <button class="btn ghost small" :disabled="!selectedStudent || submitting">学生登录</button>
+          </form>
         </div>
 
         <form v-else-if="testTab === 'form'" class="login-form" @submit.prevent="login">
@@ -365,6 +390,9 @@ async function formalSubmit() {
 }
 .login-tabs button.active { color: #0f7c87; border-bottom: 2px solid #0f7c87; }
 .demo-list { display: grid; gap: 9px; }
+.demo-tip { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.demo-students { display: flex; gap: 9px; }
+.demo-students select { flex: 1; min-width: 0; border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px; font-size: 13px; }
 .demo-item {
   display: grid;
   grid-template-columns: 42px 1fr auto;

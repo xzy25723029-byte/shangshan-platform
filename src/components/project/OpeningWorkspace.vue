@@ -4,8 +4,10 @@ import { innovationApi } from "../../api/innovation";
 import { useAuthStore } from "../../stores/auth";
 import {
   OPENING_SECTIONS, OPENING_TEXT_FIELDS, RESOURCE_KINDS, emptyOpening, openingSectionDone, openingProgress, budgetTotal, formatTime, reviewStatusNames,
+  isArchived, openingTeam, missingTeamItems,
 } from "../../features/projects/lifecycle";
 import DiscussionThread from "./DiscussionThread.vue";
+import OpeningSuggestions from "./OpeningSuggestions.vue";
 import { Notebook, CheckCircle, CircleDashed, Plus, Trash, FloppyDisk, ArrowRight } from "@/icons";
 
 const props = defineProps({ project: { type: Object, required: true } });
@@ -13,23 +15,39 @@ const emit = defineEmits(["changed", "jump-materials", "jump-team"]);
 const auth = useAuthStore();
 const call = innovationApi(auth.user);
 
-const editable = computed(() => (props.project.can_submit || props.project.can_manage) && props.project.phase === "opening");
+const current = computed(() => props.project.phase === "opening" && !isArchived(props.project));
+const editable = computed(() => current.value && auth.isStudent && props.project.can_submit);
+const canSuggest = computed(() => current.value && auth.isMentor && props.project.can_decide && props.project.mentor_id === auth.user.id);
+const suggestions = computed(() => {
+  const bySection = Object.fromEntries(OPENING_SECTIONS.map(s => [s.key, []]));
+  for (const item of props.project.opening_suggestions || []) bySection[item.section]?.push(item);
+  return bySection;
+});
 const progress = computed(() => openingProgress(props.project));
 const active = ref(OPENING_SECTIONS.find(s => !openingSectionDone(props.project, s.key))?.key || "research");
 defineExpose({ showSection(key) { active.value = key; } });
 const section = computed(() => OPENING_SECTIONS.find(s => s.key === active.value));
+const showAdvice = computed(() => canSuggest.value || suggestions.value[active.value].length > 0);
 const draft = ref(null);
-const dirty = ref(false);
+const initial = ref("");
+const baseTeam = ref(null);
+const dirty = computed(() => JSON.stringify(draft.value) !== initial.value);
+const teamChanged = computed(() => JSON.stringify(draft.value.team) !== JSON.stringify(baseTeam.value));
+const teamGaps = computed(() => missingTeamItems(props.project, draft.value.team));
 const saving = ref(false);
 const error = ref("");
 const notice = ref("");
 
 function reset() {
-  draft.value = JSON.parse(JSON.stringify({ ...emptyOpening(), ...(props.project.opening || {}) }));
-  dirty.value = false;
+  baseTeam.value = openingTeam(props.project);
+  initial.value = JSON.stringify({ ...emptyOpening(), ...props.project.opening, team: baseTeam.value });
+  draft.value = JSON.parse(initial.value);
 }
-watch(() => props.project.opening?.revision, reset, { immediate: true });
-watch(draft, () => { dirty.value = true; }, { deep: true, flush: "sync" });
+reset();
+watch([() => props.project.opening?.revision, () => JSON.stringify(openingTeam(props.project))], () => {
+  if (!dirty.value) reset();
+});
+watch(active, () => { notice.value = ""; });
 
 const rowFactories = {
   schedule: () => ({ id: window.crypto.randomUUID(), period: "", task: "" }),
@@ -43,14 +61,16 @@ const total = computed(() => budgetTotal(draft.value?.budget));
 const money = value => new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY", maximumFractionDigits: 2 }).format(value || 0);
 
 async function save() {
-  if (saving.value) return;
+  if (!editable.value || !dirty.value || saving.value) return;
   saving.value = true;
   error.value = notice.value = "";
   try {
-    const d = draft.value;
-    await call("save_opening", {
+    // 固定这次提交的内容，保留发出请求后新输入的文字。
+    const d = JSON.parse(JSON.stringify(draft.value));
+    const result = await call("save_opening", {
       project_id: props.project.id,
-      revision: props.project.opening?.revision ?? 0,
+      revision: d.revision,
+      ...(teamChanged.value && { team: d.team, expected_team: baseTeam.value }),
       ...Object.fromEntries(Object.keys(OPENING_TEXT_FIELDS).map(key => [key, d[key] || ""])),
       defense_date: d.defense_date || "",
       schedule: d.schedule.filter(r => r.period.trim() || r.task.trim()),
@@ -58,7 +78,10 @@ async function save() {
       budget: d.budget.filter(r => r.item.trim()).map(r => ({ ...r, amount: Number(r.amount) || 0 })),
       rehearsals: d.rehearsals.filter(r => r.notes.trim() || r.issues.trim()),
     });
-    notice.value = "开题方案已保存。";
+    draft.value.revision = d.revision = result.revision;
+    baseTeam.value = d.team;
+    initial.value = JSON.stringify(d);
+    if (!dirty.value) notice.value = "开题方案已保存。";
     emit("changed");
   } catch (e) {
     error.value = e.message || "保存失败，请重试。";
@@ -73,7 +96,9 @@ async function save() {
     <header class="ic-section-head">
       <div>
         <h2><Notebook :size="18" />开题工作区</h2>
-        <p>从文献调研到开题答辩的完整准备清单。团队成员共同编辑，导师可随时查看与反馈。</p>
+        <p v-if="editable">组内学生共同编辑开题方案。点击带有建议条数的栏目，可查看导师反馈。</p>
+        <p v-else-if="canSuggest">学生原稿只读。选择栏目后可给学生写修改建议，正式材料请在阶段材料区审核。</p>
+        <p v-else>开题方案与导师建议仅供查阅。</p>
       </div>
       <div class="opening-progress" :aria-label="`开题准备进度 ${progress.done}/${progress.total}`">
         <span><b>{{ progress.done }}</b> / {{ progress.total }} 项已完成</span>
@@ -82,15 +107,17 @@ async function save() {
       </div>
     </header>
 
-    <div class="opening-body">
+    <div class="opening-body" :class="{ 'with-advice': showAdvice }">
       <nav class="opening-nav" aria-label="开题准备清单">
         <button
           v-for="(item, index) in OPENING_SECTIONS" :key="item.key" type="button"
-          :class="{ active: active === item.key, done: openingSectionDone(project, item.key) }" @click="active = item.key"
+          :class="{ active: active === item.key, done: openingSectionDone(project, item.key) }"
+          :aria-current="active === item.key ? 'step' : undefined" @click="active = item.key"
         >
           <CheckCircle v-if="openingSectionDone(project, item.key)" :size="16" weight="fill" />
           <CircleDashed v-else :size="16" />
           <span><small>{{ String(index + 1).padStart(2, "0") }}</small>{{ item.title }}</span>
+          <em v-if="suggestions[item.key].length" class="advice-count">{{ suggestions[item.key].length }} 条建议</em>
         </button>
       </nav>
 
@@ -207,7 +234,27 @@ async function save() {
 
         <!-- 团队分工 -->
         <template v-else-if="active === 'team'">
-          <div class="sub-box">
+          <p v-if="teamGaps.length" class="gap-note" role="status">
+            {{ editable ? "还需" : "学生还需" }}{{ teamGaps.join("、") }}。
+          </p>
+          <p v-else-if="editable && teamChanged" class="gap-note ready" role="status">分工信息已填齐，保存开题方案后更新进度。</p>
+          <p v-else class="gap-note ready">记录人、成员分工和沟通节奏已填写。</p>
+          <div v-if="editable && project.members.length" class="team-editor">
+            <label class="ic-field">记录人
+              <select v-model="draft.team.recorder_id" class="ic-input" aria-label="记录人">
+                <option value="">请选择记录人</option>
+                <option v-for="m in project.members" :key="m.id" :value="m.id">{{ m.name }}</option>
+              </select>
+            </label>
+            <label v-for="m in project.members" :key="m.id" class="ic-field">
+              {{ m.name }}（{{ m.id === project.owner_id ? "负责人" : m.role || "成员" }}）
+              <input v-model.trim="draft.team.duties[m.id]" class="ic-input" maxlength="200" :aria-label="`${m.name}的具体分工`" placeholder="负责的具体工作" />
+            </label>
+            <label class="ic-field">沟通节奏
+              <textarea v-model.trim="draft.team.rhythm" class="ic-input" rows="2" maxlength="500" placeholder="例如每周三组会，记录人会后整理纪要" />
+            </label>
+          </div>
+          <div v-else class="sub-box">
             <dl class="innovation-facts">
               <div><dt>学生负责人</dt><dd>{{ project.owner_name || "待确定" }}</dd></div>
               <div><dt>记录人</dt><dd>{{ project.members.find(m => m.id === project.recorder_id)?.name || "待确定" }}</dd></div>
@@ -217,31 +264,35 @@ async function save() {
               <li v-for="m in project.members" :key="m.id"><b>{{ m.name }}（{{ m.id === project.owner_id ? "负责人" : m.role || "成员" }}）</b>：{{ m.duty || "待填写具体分工" }}</li>
             </ul>
             <p class="readonly"><b>沟通节奏：</b>{{ project.rhythm || "尚未约定后续组会与导师汇报节奏" }}</p>
-            <button type="button" class="btn ghost small" @click="emit('jump-team')">前往课题群组面板调整分工与沟通节奏 <ArrowRight :size="14" /></button>
+            <button type="button" class="btn ghost small" @click="emit('jump-team')">查看课题群组 <ArrowRight :size="14" /></button>
           </div>
         </template>
 
-        <div v-if="editable && !['materials', 'sync', 'team'].includes(active)" class="save-bar">
-          <span class="ic-muted">{{ dirty ? "有未保存的修改" : "所有修改已保存" }}</span>
+        <div v-if="editable && (dirty || !['materials', 'sync'].includes(active))" class="save-bar">
+          <span class="ic-muted">{{ dirty ? "有未保存的修改" : active === 'team' && teamGaps.length ? "分工信息待补齐" : "所有修改已保存" }}</span>
           <button type="button" class="btn" :disabled="saving || !dirty" @click="save"><FloppyDisk :size="15" />{{ saving ? "保存中…" : "保存开题方案" }}</button>
         </div>
         <p v-if="error" class="ic-alert" role="alert">{{ error }}</p>
         <p v-if="notice && !dirty" class="ic-status" role="status">{{ notice }}</p>
       </div>
+      <OpeningSuggestions v-show="showAdvice" :project="project" :section="section"
+        :entries="suggestions[active]" :can-suggest="canSuggest" @changed="emit('changed')" />
     </div>
   </section>
 </template>
 
 <style scoped>
-.opening { padding: 20px 22px; margin-bottom: 14px; }
+.opening { padding: 20px 22px; margin-bottom: 14px; container: opening / inline-size; }
 .opening-progress { min-width: 220px; display: grid; gap: 5px; justify-items: end; }
 .opening-progress span { font-size: 13px; color: var(--body); }
 .opening-progress b { font-size: 20px; color: var(--teal); }
 .opening-progress small { font-size: 11px; color: var(--muted); }
 .bar { width: 220px; height: 7px; border-radius: 4px; background: var(--bg-soft); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--teal), var(--teal2)); transition: width 0.3s; }
-.opening-body { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 18px; }
-.opening-nav { display: grid; gap: 4px; align-content: start; position: sticky; top: 12px; }
+.opening-body { display: grid; grid-template-columns: 226px minmax(0, 1fr); grid-template-areas: "nav content"; gap: 16px; }
+.opening-body.with-advice { grid-template-columns: 214px minmax(0, 1fr) clamp(230px, 27%, 320px); grid-template-areas: "nav content advice"; }
+.suggestions { grid-area: advice; }
+.opening-nav { grid-area: nav; display: grid; gap: 4px; align-content: start; align-self: start; position: sticky; top: 82px; }
 .opening-nav button {
   display: flex; align-items: center; gap: 8px; text-align: left; border: 0; background: transparent; padding: 9px 10px;
   border-radius: 9px; font-size: 13px; color: var(--body); cursor: pointer;
@@ -249,13 +300,18 @@ async function save() {
 .opening-nav button svg { flex: none; color: var(--faint); }
 .opening-nav button.done svg { color: var(--state-ok); }
 .opening-nav button small { color: var(--faint); margin-right: 6px; font-size: 11px; }
+.advice-count { margin-left: auto; flex: none; background: #dff2ed; color: #10685f; font-size: 11px; font-weight: 600; font-style: normal; border-radius: 5px; padding: 2px 5px; }
 .opening-nav button:hover { background: var(--teal-pale); }
 .opening-nav button.active { background: var(--teal-soft); color: var(--deep); font-weight: 700; }
-.opening-panel { min-width: 0; padding: 4px 0 0 18px; border-left: 1px solid var(--line); }
+.opening-panel { grid-area: content; min-width: 0; padding: 4px 0 0 16px; border-left: 1px solid var(--line); overflow-wrap: anywhere; }
 .opening-panel > h3 { margin: 0 0 12px; font-size: 16px; color: var(--head); }
 .opening-panel :deep(.card) { box-shadow: none; border: 0; padding: 0; margin: 0; }
 .text-fields { display: grid; gap: 14px; }
 .text-fields textarea { width: 100%; }
+.team-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.team-editor .ic-input { width: 100%; min-width: 0; }
+.gap-note { background: #fff6e7; color: #845113; font-size: 13px; line-height: 1.6; border-radius: 7px; margin: 0 0 12px; padding: 8px 12px; }
+.gap-note.ready { color: var(--teal); background: var(--teal-pale); }
 .readonly { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--bg-soft); font-weight: 400; color: var(--body); line-height: 1.7; white-space: pre-wrap; }
 .opening-panel .btn.small { margin-top: 10px; }
 .defense-date { max-width: 260px; margin-bottom: 12px; }
@@ -267,13 +323,30 @@ async function save() {
 .sub-status { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--head); }
 .guide-list { margin: 0; padding-inline-start: 18px; display: grid; gap: 6px; font-size: 13px; color: var(--body); line-height: 1.7; }
 .save-bar {
-  position: sticky; bottom: 0; display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 16px; padding: 12px 0 4px;
+  position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; padding: 12px 0 4px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0), #fff 30%);
 }
-@media (max-width: 900px) {
-  .opening-body { grid-template-columns: minmax(0, 1fr); }
+.save-bar .btn { order: -1; }
+.opening-body:not(.with-advice) .save-bar { padding-right: 80px; }
+@container opening (max-width: 860px) {
+  .opening-body.with-advice { grid-template-columns: minmax(0, 1fr) 235px; grid-template-areas: "nav nav" "content advice"; }
+  .with-advice .opening-nav { position: static; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .with-advice .opening-panel { padding: 0; border-left: 0; }
+}
+@container opening (max-width: 664px) {
+  .opening-body { grid-template-columns: minmax(0, 1fr); grid-template-areas: "nav" "content"; }
+  .opening-body.with-advice { grid-template-columns: minmax(0, 1fr); grid-template-areas: "nav" "content" "advice"; }
+  .with-advice .opening-nav,
   .opening-nav { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .opening-nav button { position: relative; align-items: flex-start; gap: 5px; padding: 8px 6px; font-size: 12px; }
+  .opening-nav button:has(.advice-count) { padding-bottom: 27px; }
+  .advice-count { position: absolute; bottom: 5px; left: 26px; }
   .opening-panel { padding: 0; border-left: 0; }
   .opening-progress { justify-items: start; }
+  .opening-body .save-bar, .opening-body:not(.with-advice) .save-bar { padding-right: 58px; }
+  .sub-status { flex-wrap: wrap; }
+}
+@media (max-width: 520px) {
+  .opening { padding: 15px 12px; }
 }
 </style>

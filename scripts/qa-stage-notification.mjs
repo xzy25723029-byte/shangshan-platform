@@ -13,6 +13,7 @@ const drafts = ["开题报告.pdf", "修订稿.pdf"].map(file_name => ({ id: ran
 const history = [];
 const notices = [];
 let rejectSubmission = true;
+const failOnce = new Set(["detail", "list"]);
 
 const server = await createServer({
   envDir: false,
@@ -82,11 +83,19 @@ try {
         assert.equal(route.request().postDataJSON().operation, "list");
         return route.fulfill({ json: [] });
       case "innovation_workflow":
+        if (route.request().postDataJSON().operation === "list") {
+          return route.fulfill({ json: [{ id: projectId, name: "本地验收项目" }] });
+        }
         assert.equal(route.request().postDataJSON().operation, "detail");
         return route.fulfill({ json: { id: projectId, name: "本地验收项目", mentor_id: mentorId, can_submit: true, members: [], stages: [], tasks: [] } });
-      case "innovation_lifecycle":
-        assert.equal(route.request().postDataJSON().operation, "detail");
+      case "innovation_lifecycle": {
+        const { operation } = route.request().postDataJSON();
+        if (failOnce.delete(operation)) return route.fulfill({ status: 503, json: { message: "临时不可用" } });
+        if (operation === "list") return route.fulfill({ json: [{ id: projectId, phase: "opening" }] });
+        if (operation === "my_invitations") return route.fulfill({ json: [] });
+        assert.equal(operation, "detail");
         return route.fulfill({ json: { phase: "opening", phase_dates: {}, phase_log: [], phase_request: null, invitations: [], discussions: [], achievements: [], stage_reviews: {}, opening: { revision: 0 } } });
+      }
       case "project_stage_files":
         return route.fulfill({ json: drafts });
       case "project_stage_submissions": {
@@ -152,6 +161,9 @@ try {
     return route.fulfill({ json: account });
   });
   await signIn(profiles[0], "/student/project/" + projectId + "?stage=opening");
+  const retry = message => page.getByRole("alert").filter({ hasText: message }).getByRole("button", { name: "重试" });
+  await retry("暂时无法读取课题。").click();
+  await page.locator("h1").getByText("开题", { exact: true }).waitFor();
   const dialog = page.getByRole("dialog", { name: "企业微信提醒" });
   await page.getByRole("button", { name: "企业微信提醒", exact: true }).click();
   const userid = "student.01";
@@ -232,6 +244,17 @@ try {
       event: "submitted", projectId, stageId: "opening", submissionId: history[0].id,
     });
   }
+  await page.getByRole("link", { name: "返回课题列表" }).click();
+  await retry("暂时无法读取课题阶段").waitFor();
+  assert.equal(await page.locator(".pc-card").count(), 0);
+  failOnce.add("my_invitations");
+  await retry("暂时无法读取课题阶段").click();
+  const phaseBadge = page.locator(".pc-card .ic-badge").filter({ hasText: "开题" });
+  await phaseBadge.waitFor();
+  await retry("暂时无法读取课题邀请").click();
+  await phaseBadge.waitFor();
+  assert.equal(await retry("暂时无法读取课题邀请").count(), 0);
+  console.log("PASS · 阶段和邀请服务暂时不可用时保留错误提示，重试后显示正确阶段");
   await page.locator("button.profile").click();
   await page.getByRole("menuitem", { name: "退出登录" }).click();
   await page.waitForURL("**/#/login");

@@ -111,7 +111,108 @@ try {
   await button("新建课题").click();
   const setup = page.getByRole("form", { name: "创建课题" });
   await setup.getByLabel("课题名称").fill(title);
-  await setup.getByLabel("学生负责人").selectOption("p1-student-0");
+  const ownerSelect = form => form.getByRole("combobox", { name: "学生负责人", exact: true });
+  const ownerOption = name => page.locator(".el-select-dropdown").getByRole("option", { name: new RegExp("^" + name) });
+  async function expectOwner(form, name) {
+    await form.locator(".owner-field").getByText(name || /暂不指定|请选择/).waitFor();
+    assert.equal(await ownerSelect(form).getAttribute("aria-expanded"), "false");
+    assert.equal(await ownerSelect(form).inputValue(), "", "关闭下拉后不应残留搜索词");
+  }
+  async function chooseOwner(form, query, name) {
+    const input = ownerSelect(form);
+    await input.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await input.click();
+    const excluded = ownerOption(name === "李明远" ? "王雨桐" : "李明远");
+    await excluded.waitFor();
+    await input.fill(query);
+    await excluded.waitFor({ state: "hidden" });
+    const option = ownerOption(name);
+    // 搜索结果出现时下拉容器可能还在展开，等待过渡结束后再点实际选项。
+    await option.evaluate(async el => {
+      const popup = el.closest(".el-popper");
+      if (popup) await Promise.allSettled(popup.getAnimations({ subtree: true }).map(animation => animation.finished));
+    });
+    await option.click();
+    await expectOwner(form, name);
+  }
+  const setupOwner = ownerSelect(setup);
+  const search = setup.getByRole("searchbox", { name: "搜索学生" });
+  const studentBox = name => setup.getByRole("checkbox", { name, exact: true });
+  const ownerBadge = name => setup.getByRole("listitem")
+    .filter({ has: page.getByRole("checkbox", { name, exact: true }) })
+    .getByText("负责人", { exact: true });
+  const promote = name => setup.getByRole("button", { name: "设为负责人：" + name, exact: true });
+  const picked = setup.getByRole("list", { name: "已选成员", exact: true });
+  const clearPicked = setup.getByRole("button", { name: "清空", exact: true });
+  await expectOwner(setup);
+  await chooseOwner(setup, "环境工程 ２０２２", "李明远");
+  assert.ok(await studentBox("李明远").isChecked());
+  await ownerBadge("李明远").waitFor();
+  await setupOwner.click();
+  await setupOwner.fill("找不到这名学生");
+  await page.getByText("没有匹配的学生", { exact: true }).waitFor();
+  await setupOwner.press("Enter");
+  assert.ok(await setup.isVisible(), "在负责人下拉搜索时回车不能提交课题");
+  await setupOwner.press("Escape");
+  // Element Plus 先清空搜索词，再收起下拉。
+  if (await setupOwner.getAttribute("aria-expanded") === "true") await setupOwner.press("Escape");
+  await expectOwner(setup, "李明远");
+  await chooseOwner(setup, "雨桐", "王雨桐");
+  await ownerBadge("王雨桐").waitFor();
+  assert.ok(await studentBox("王雨桐").isChecked());
+  assert.ok(await studentBox("李明远").isChecked(), "用下拉框换负责人时，原负责人仍应保留在成员中");
+  assert.ok(await promote("李明远").isVisible());
+  assert.equal(await picked.getByRole("listitem").count(), 2);
+  await clearPicked.click();
+  await expectOwner(setup);
+
+  await search.fill("工程 2023");
+  await setup.getByRole("button", { name: "全选结果" }).click();
+  assert.equal(await picked.getByRole("listitem").count(), 2);
+  await picked.getByRole("button", { name: "移除：孙一鸣" }).click();
+  assert.ok(!await studentBox("孙一鸣").isChecked());
+  await ownerBadge("钱若溪").waitFor();
+  await expectOwner(setup, "钱若溪");
+  await clearPicked.click();
+  assert.equal(await picked.count(), 0);
+  await expectOwner(setup);
+  await search.fill("雨桐");
+  await studentBox("王雨桐").check();
+  await ownerBadge("王雨桐").waitFor();
+  await expectOwner(setup, "王雨桐");
+  assert.equal(await studentBox("李明远").count(), 0);
+  await search.press("Enter");
+  assert.ok(await setup.isVisible(), "在学生搜索栏回车不能创建课题");
+
+  await search.fill("给排水");
+  await studentBox("钱若溪").check();
+  assert.equal(await studentBox("王雨桐").count(), 0);
+  await search.fill("2023级");
+  assert.ok(await studentBox("钱若溪").isChecked());
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await promote("钱若溪").waitFor();
+  assert.ok(await setupOwner.isVisible());
+  assert.ok(await setup.evaluate(form => form.scrollWidth <= form.clientWidth + 1
+    && [...form.querySelectorAll("ul")].every(list => list.scrollWidth <= list.clientWidth + 1)), "窄屏名单不应横向溢出");
+  await page.setViewportSize(desktop);
+  assert.ok(await studentBox("孙一鸣").isVisible());
+  assert.equal(await studentBox("李明远").count(), 0);
+  await search.fill("找不到这名学生");
+  assert.equal(await setup.getByRole("listitem").getByRole("checkbox").count(), 0);
+  assert.equal(await picked.getByRole("listitem").count(), 2);
+  await setup.getByRole("button", { name: "查看全部学生" }).click();
+  assert.equal(await search.inputValue(), "");
+  assert.ok(await studentBox("王雨桐").isChecked());
+  assert.ok(await studentBox("钱若溪").isChecked());
+  await promote("钱若溪").click();
+  await ownerBadge("钱若溪").waitFor();
+  await expectOwner(setup, "钱若溪");
+  assert.ok(await studentBox("王雨桐").isChecked(), "更换负责人应保留原负责人的成员身份");
+  assert.equal(await ownerBadge("王雨桐").count(), 0);
+  await promote("王雨桐").click();
+  await studentBox("钱若溪").uncheck();
+  await ownerBadge("王雨桐").waitFor();
   await setup.getByRole("button", { name: "创建课题" }).click();
   await page.getByRole("heading", { name: new RegExp(title) }).waitFor();
   const id = new URL(page.url()).hash.split("/").at(-1);
@@ -123,9 +224,79 @@ try {
   await closeBinding();
   await button("分配课题成员").click();
   const assign = page.getByRole("form", { name: "分配课题成员" });
-  await assign.getByRole("checkbox", { name: "李明远", exact: true }).check();
+  await expectOwner(assign, "王雨桐");
+  await assign.getByRole("checkbox", { name: "王雨桐", exact: true }).waitFor();
+  assert.equal(await assign.getByRole("listitem").getByRole("checkbox", { checked: true }).count(), 1);
+  assert.ok(await assign.getByRole("checkbox", { name: "王雨桐", exact: true }).isChecked());
+  await chooseOwner(assign, "2022级", "李明远");
+  assert.ok(await assign.getByRole("checkbox", { name: "李明远", exact: true }).isChecked());
+  assert.ok(await assign.getByRole("checkbox", { name: "王雨桐", exact: true }).isChecked());
+  await assign.getByRole("searchbox", { name: "搜索学生" }).fill("李明远");
+  assert.ok(await assign.getByRole("checkbox", { name: "李明远", exact: true }).isChecked());
   await assign.getByRole("button", { name: "保存成员分配" }).click();
   await assign.waitFor({ state: "detached" });
+
+  const team = page.getByRole("region", { name: "课题群组" });
+  const teamForm = team.getByRole("form", { name: "调整团队分工" });
+  const memberCard = name => team.getByRole("article").filter({ hasText: name });
+  const editTeam = team.getByRole("button", { name: "调整分工" });
+  const saveTeam = teamForm.getByRole("button", { name: "保存分工" });
+  const roleFor = name => teamForm.getByLabel(name + "的角色", { exact: true });
+  const selectedRole = name => roleFor(name).locator("option:checked").textContent();
+  await memberCard("李明远").getByText("负责人", { exact: true }).waitFor();
+  await memberCard("王雨桐").getByText("成员", { exact: true }).waitFor();
+  await editTeam.click();
+  await expectOwner(teamForm, "李明远");
+  await chooseOwner(teamForm, "雨桐", "王雨桐");
+  assert.equal(await selectedRole("王雨桐"), "负责人");
+  assert.equal(await selectedRole("李明远"), "成员");
+  await saveTeam.click();
+  await memberCard("王雨桐").getByText("负责人", { exact: true }).waitFor();
+  await page.reload();
+  await memberCard("王雨桐").getByText("负责人", { exact: true }).waitFor();
+  await memberCard("李明远").getByText("成员", { exact: true }).waitFor();
+  assert.equal(await team.getByRole("article").count(), 2);
+
+  // 先给原负责人分工，再指定接任者，保留刚选的角色。
+  await editTeam.click();
+  await roleFor("王雨桐").selectOption({ label: "实验负责人" });
+  assert.ok(await saveTeam.isDisabled(), "未指定接任者不能保存分工");
+  await teamForm.getByRole("button", { name: "设为负责人：李明远", exact: true }).click();
+  await expectOwner(teamForm, "李明远");
+  assert.equal(await selectedRole("王雨桐"), "实验负责人");
+  await saveTeam.click();
+  await memberCard("王雨桐").getByText("实验负责人", { exact: true }).waitFor();
+
+  // 用实际有两位成员的课题验证学生负责人不能通过其他成员的角色下拉换人。
+  await signIn("李明远", "/student/project/" + id);
+  await editTeam.click();
+  await roleFor("王雨桐").waitFor();
+  assert.equal(await roleFor("王雨桐").getByRole("option", { name: "负责人", exact: true }).count(), 0);
+  assert.equal(await teamForm.getByRole("button", { name: /^设为负责人/ }).count(), 0);
+  await roleFor("王雨桐").selectOption({ label: "自定义角色" });
+  const studentRole = teamForm.getByLabel("王雨桐的自定义角色", { exact: true });
+  await studentRole.fill("负责人");
+  assert.ok(!await studentRole.evaluate(input => input.validity.valid));
+  await signIn("张涛", "/mentor/projects/" + id);
+  await editTeam.click();
+  assert.equal(await selectedRole("王雨桐"), "实验负责人");
+  await roleFor("王雨桐").selectOption({ label: "负责人" });
+  await expectOwner(teamForm, "王雨桐");
+  await roleFor("李明远").selectOption({ label: "自定义角色" });
+  const customRole = teamForm.getByLabel("李明远的自定义角色", { exact: true });
+  assert.ok(await customRole.evaluate(input => input.required && input.maxLength === 30));
+  await customRole.fill("采样协调员");
+  await saveTeam.click();
+  await memberCard("李明远").getByText("采样协调员", { exact: true }).waitFor();
+  await editTeam.click();
+  assert.equal(await selectedRole("李明远"), "自定义角色");
+  assert.equal(await customRole.inputValue(), "采样协调员");
+  await roleFor("李明远").selectOption({ label: "负责人" });
+  await teamForm.getByRole("button", { name: "取消", exact: true }).click();
+  await page.reload();
+  await memberCard("王雨桐").getByText("负责人", { exact: true }).waitFor();
+  await memberCard("李明远").getByText("采样协调员", { exact: true }).waitFor();
+
   await button("配置中期要求").click();
   const config = page.getByRole("form", { name: "配置中期要求" });
   await config.getByLabel("中期截止日期").fill("2027-02-01");

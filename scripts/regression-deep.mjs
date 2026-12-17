@@ -173,10 +173,11 @@ await goto("/mentor/resources/people");
 await page.locator("tbody tr").nth(0).locator('input[type="checkbox"]').check();
 await page.locator("tbody tr").nth(1).locator('input[type="checkbox"]').check();
 await page.locator("button:has-text('批量操作')").click();
-await page.waitForTimeout(500);
 await page.locator(".el-message-box button:has-text('执行')").click();
-await page.waitForTimeout(600);
-check("批量操作完整流程", await page.locator(".el-message:has-text('已对 2 行执行')").count() > 0);
+await page.getByText("已发布 2 条人物记录", { exact: true }).waitFor();
+const rows = page.locator("tbody tr");
+check("批量操作完整流程", await rows.locator('input[type="checkbox"]:checked').count() === 0 &&
+  (await rows.locator(".pill").allTextContents()).slice(0, 2).join(",") === "已发布,已发布");
 
 // 12. 批量检测链接完整流程
 await page.locator("button:has-text('批量检测链接')").click();

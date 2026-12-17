@@ -3,6 +3,8 @@ import { computed, ref } from "vue";
 import { innovationApi } from "../../api/innovation";
 import { useAuthStore } from "../../stores/auth";
 import { ABSTRACT_LIMIT } from "../../features/projects/lifecycle";
+import ProjectStudentPicker from "./ProjectStudentPicker.vue";
+import StudentOwnerSelect from "./StudentOwnerSelect.vue";
 
 const props = defineProps({ project: Object });
 const emit = defineEmits(["saved", "cancel"]);
@@ -18,8 +20,20 @@ const form = ref({
   started_at: project?.started_at || "",
   owner_id: project?.owner_id || "",
   mentor_id: project?.mentor_id || "",
-  student_ids: project?.members.map((member) => member.id).filter((id) => id !== project.owner_id) || [],
 });
+const selectedIds = ref([...new Set([project?.owner_id, ...(project?.members || []).map(m => m.id)].filter(Boolean))]);
+const studentLimit = 100; // 课题分配接口的人数上限包含学生负责人。
+const studentOwner = computed({
+  get: () => form.value.owner_id,
+  set(id) {
+    if (id && !selectedIds.value.includes(id)) {
+      if (selectedIds.value.length >= studentLimit) return;
+      selectedIds.value.push(id);
+    }
+    form.value.owner_id = id;
+  },
+});
+const needsOwner = computed(() => !form.value.owner_id && (!!project || selectedIds.value.length > 0));
 const users = ref([]);
 const loading = ref(false);
 const saving = ref(false);
@@ -43,11 +57,14 @@ async function loadUsers() {
 }
 
 async function save() {
-  if (saving.value) return;
+  if (saving.value || loading.value || directoryError.value || needsOwner.value) return;
   saving.value = true;
   saveError.value = "";
   try {
-    const result = await call(project ? "assign" : "create", { ...form.value, project_id: project?.id });
+    const result = await call(project ? "assign" : "create", {
+      ...form.value, project_id: project?.id,
+      student_ids: selectedIds.value.filter(id => id !== form.value.owner_id),
+    });
     emit("saved", result.id);
   } catch (error) {
     saveError.value = error.message;
@@ -74,12 +91,9 @@ void loadUsers();
         <label>课题摘要 <textarea v-model.trim="form.abstract" :maxlength="ABSTRACT_LIMIT" rows="3" /></label>
       </template>
       <div class="innovation-fields">
-        <label>{{ project ? "学生负责人" : "学生负责人（可稍后通过邀请确定）" }}
-          <select v-model="form.owner_id" :required="!!project">
-            <option :disabled="!!project" value="">{{ project ? "选择学生" : "暂不指定，立项阶段邀请学生" }}</option>
-            <option v-for="student in students" :key="student.id" :value="student.id">{{ student.name }}{{ student.grade ? " · " + student.grade : "" }}</option>
-          </select>
-        </label>
+        <StudentOwnerSelect v-model="studentOwner" :students="students" :disabled="loading || !!directoryError || saving"
+          :allowed-ids="selectedIds.length >= studentLimit ? selectedIds : null"
+          :placeholder="project || selectedIds.length ? '请选择学生负责人' : '暂不指定，立项阶段再邀请学生'" />
         <label>指导导师
           <select v-model="form.mentor_id" required :disabled="auth.isMentor">
             <option disabled value="">选择导师</option>
@@ -87,14 +101,11 @@ void loadUsers();
           </select>
         </label>
       </div>
-      <div v-if="form.owner_id && students.some((student) => student.id !== form.owner_id)" class="innovation-members">
-        <span>其他学生成员</span>
-        <label v-for="student in students.filter((item) => item.id !== form.owner_id)" :key="student.id">
-          <input v-model="form.student_ids" type="checkbox" :value="student.id" /> {{ student.name }}
-        </label>
-      </div>
+      <ProjectStudentPicker v-if="!loading && !directoryError" v-model="selectedIds" v-model:owner-id="studentOwner"
+        :students="students" :members="project?.members" :limit="studentLimit" />
+      <p v-if="needsOwner && !loading && !directoryError" class="ic-alert" role="status">请选择一名学生负责人。</p>
       <div class="innovation-actions">
-        <button type="submit" class="btn">{{ saving ? "保存中…" : project ? "保存成员分配" : "创建课题" }}</button>
+        <button type="submit" class="btn" :disabled="needsOwner">{{ saving ? "保存中…" : project ? "保存成员分配" : "创建课题" }}</button>
         <button type="button" class="btn ghost" @click="emit('cancel')">取消</button>
       </div>
     </fieldset>

@@ -2,6 +2,8 @@
 import { computed, ref, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { innovationApi } from "../../../api/innovation";
+import { useMock } from "../../../api";
+import DemoProjectGuide from "../../../components/project/DemoProjectGuide.vue";
 import { useAuthStore } from "../../../stores/auth";
 import { PHASES, CLOSED, phaseStepState, phaseName, formatTime } from "../../../features/projects/lifecycle";
 import ProjectSetupForm from "../../../components/project/ProjectSetupForm.vue";
@@ -22,16 +24,21 @@ const query = ref("");
 const creating = ref(false);
 const respondingId = ref("");
 const inviteError = ref("");
+const invitesUnavailable = ref(false);
 
 const pendingAdvanceCount = computed(() => projects.value.filter(p => p.phase_request && p.can_decide).length);
 
 async function loadProjects() {
   loading.value = true;
   loadError.value = "";
+  invitesUnavailable.value = false;
   try {
     const [list, invites] = await Promise.all([
       call("list", { query: query.value }),
-      auth.isStudent ? call("my_invitations").catch(() => []) : Promise.resolve([]),
+      auth.isStudent ? call("my_invitations").catch(() => {
+        invitesUnavailable.value = true;
+        return [];
+      }) : Promise.resolve([]),
     ]);
     projects.value = list;
     invitations.value = invites;
@@ -77,8 +84,13 @@ onMounted(loadProjects);
       </div>
     </div>
 
+    <DemoProjectGuide v-if="useMock && !auth.isFormal()" />
+
     <!-- 学生端：收到的课题群组邀请 -->
-    <section v-if="invitations.length" class="card pc-invites" aria-label="课题群组邀请">
+    <p v-if="invitesUnavailable && !loadError" class="ic-notice warm" role="alert">
+      暂时无法读取课题邀请。<button type="button" class="text-link" :disabled="loading" @click="loadProjects">重试</button>
+    </p>
+    <section v-else-if="invitations.length && !loading && !loadError" class="card pc-invites" aria-label="课题群组邀请">
       <header class="ic-section-head">
         <div>
           <h2><EnvelopeSimple :size="18" />收到的课题群组邀请（{{ invitations.length }}）</h2>
@@ -134,7 +146,7 @@ onMounted(loadProjects);
       <header class="ic-section-head">
         <div>
           <h2>新建课题 / 创建立项群组</h2>
-          <p>可直接指定学生负责人建档，也可暂不指定负责人、先创建课题群组并在立项阶段邀请学生账号。</p>
+          <p>可直接勾选学生，也可先创建课题，在立项阶段再邀请成员。</p>
         </div>
       </header>
       <ProjectSetupForm @saved="created" @cancel="creating = false" />
@@ -156,7 +168,8 @@ onMounted(loadProjects);
           <div class="pc-tags">
             <em v-if="p.phase_request" class="ic-badge warm"><Clock :size="12" />待导师确认推进</em>
             <em v-if="p.pending_invites" class="ic-badge info">邀请待回复 {{ p.pending_invites }}</em>
-            <em class="ic-badge" :class="p.phase === CLOSED || p.status === 'archived' ? 'ok' : 'teal'">
+            <em v-if="p.lifecycle_unavailable" class="ic-badge warm">阶段信息暂不可用</em>
+            <em v-else class="ic-badge" :class="p.phase === CLOSED || p.status === 'archived' ? 'ok' : 'teal'">
               <CheckCircle v-if="p.phase === CLOSED" :size="12" />{{ phaseName(p.phase) }}
             </em>
           </div>
@@ -165,7 +178,7 @@ onMounted(loadProjects);
         <h2>{{ p.name }}</h2>
         <p>{{ p.abstract?.trim() || "暂无课题摘要。" }}</p>
 
-        <div class="pc-track" aria-label="阶段进度">
+        <div v-if="!p.lifecycle_unavailable" class="pc-track" aria-label="阶段进度">
           <span v-for="ph in PHASES" :key="ph.key" :class="phaseStepState(p, ph)">
             <i />{{ ph.name }}
           </span>

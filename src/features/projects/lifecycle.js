@@ -15,8 +15,12 @@ export const CLOSED = "closed";
 export const PHASE_KEYS = [...PHASES.map(p => p.key), CLOSED];
 export const ABSTRACT_LIMIT = 3000;
 
+export function isArchived(project) {
+  return project.phase === CLOSED || project.status === "archived";
+}
+
 export function canEditAbstract(project) {
-  return project.phase !== CLOSED && project.status !== "archived" && (project.is_owner || project.can_decide);
+  return !isArchived(project) && (project.is_owner || project.can_decide);
 }
 
 export function phaseIndex(key) {
@@ -78,6 +82,25 @@ export function emptyOpening() {
 
 const filled = value => typeof value === "string" ? value.trim().length > 0 : !!value;
 
+// 第 10 项与课题群组共用原始数据。开题编辑只包含工作安排，不携带角色或负责人权限。
+export function openingTeam(project) {
+  return {
+    recorder_id: project.recorder_id || "",
+    rhythm: project.rhythm || "",
+    duties: Object.fromEntries(project.members.map(m => [m.id, m.duty || ""])),
+  };
+}
+
+export function missingTeamItems(project, team = openingTeam(project)) {
+  if (!project.members.length) return ["请指导导师先添加学生成员"];
+  const missing = [];
+  if (!project.members.some(m => m.id === team.recorder_id)) missing.push("选择记录人");
+  const names = project.members.filter(m => !filled(team.duties[m.id])).map(m => m.name);
+  if (names.length) missing.push("填写" + names.join("、") + "的具体分工");
+  if (!filled(team.rhythm)) missing.push("填写沟通节奏");
+  return missing;
+}
+
 export function openingSectionDone(project, key) {
   const opening = project.opening || emptyOpening();
   const section = OPENING_SECTIONS.find(s => s.key === key);
@@ -88,10 +111,7 @@ export function openingSectionDone(project, key) {
   if (key === "materials") return !!project.approved_stages?.includes("opening");
   if (key === "rehearsal") return opening.rehearsals?.length > 0;
   if (key === "sync") return (project.discussions || []).some(d => d.phase === "opening");
-  if (key === "team") {
-    return !!project.recorder_id && filled(project.rhythm) && project.members.length > 0
-      && project.members.every(m => filled(m.duty));
-  }
+  if (key === "team") return !missingTeamItems(project).length;
   return false;
 }
 
@@ -139,31 +159,32 @@ export function readiness(project) {
   switch (stage) {
     case "initiation":
       return [
-        { label: "已确定学生负责人", ok: !!project.owner_id, help: "指导导师在课题群组中分配学生负责人。", target: "team-panel", action: "查看课题群组" },
-        { label: "已有学生加入课题群组", ok: project.members.length > 0, help: "导师在群组中邀请学生，学生接受邀请后加入。", target: "team-panel", action: "查看成员邀请" },
+        { label: "已确定学生负责人", pendingLabel: "尚未确定学生负责人", ok: !!project.owner_id, requiredForAdvance: true, help: "指导导师在课题群组中分配学生负责人。", target: "team-panel", action: "查看课题群组" },
+        { label: "已有学生加入课题群组", pendingLabel: "暂无学生加入课题群组", ok: project.members.length > 0, help: "导师在群组中邀请学生，学生接受邀请后加入。", target: "team-panel", action: "查看成员邀请" },
         {
           label: "课题摘要已填写", pendingLabel: "课题摘要尚未填写", ok: filled(project.abstract),
           help: "请学生负责人或指导导师补充研究目标和主要内容。",
           target: canEditAbstract(project) ? "project-abstract" : null, action: "去填写摘要",
         },
-        { label: "没有待回复的邀请", ok: !(project.invitations || []).some(i => i.status === "pending"), optional: true },
+        ...(project.can_manage ? [{ label: "没有待回复的邀请", pendingLabel: "仍有学生未回复邀请", ok: !(project.invitations || []).some(i => i.status === "pending"), optional: true }] : []),
       ];
     case "opening": {
       const plans = ["schedule", "resources", "budget"].filter(key => !openingSectionDone(project, key));
+      const missing = missingTeamItems(project);
       return [
         ...["research", "goals", "approach"].map(key => ({
           label: OPENING_SECTIONS.find(s => s.key === key).title, ok: openingSectionDone(project, key),
           help: "课题组需补齐此项内容并保存开题方案。", target: "opening-workspace", section: key, action: "查看开题方案",
         })),
-        { label: "进度、资源与预算已规划", ok: !plans.length, help: "请课题组补充" + plans.map(key => OPENING_SECTIONS.find(s => s.key === key).title).join("、") + "。", target: "opening-workspace", section: plans[0], action: "查看待补规划" },
-        { label: "已组织团队内部预演答辩", ok: openingSectionDone(project, "rehearsal"), help: "团队预演后，在开题工作区记录日期、过程和改进意见。", target: "opening-workspace", section: "rehearsal", action: "查看预演记录" },
-        { label: "团队分工与沟通节奏已落实", ok: openingSectionDone(project, "team"), help: "在课题群组的「调整分工」中填写成员分工、记录人和沟通节奏。", target: "team-panel", action: "查看团队分工" },
+        { label: "进度、资源与预算已规划", pendingLabel: "进度、资源或预算待补充", ok: !plans.length, help: "请课题组补充" + plans.map(key => OPENING_SECTIONS.find(s => s.key === key).title).join("、") + "。", target: "opening-workspace", section: plans[0], action: "查看待补规划" },
+        { label: "已组织团队内部预演答辩", pendingLabel: "尚未记录团队内部预演答辩", ok: openingSectionDone(project, "rehearsal"), help: "团队预演后，在开题工作区记录日期、过程和改进意见。", target: "opening-workspace", section: "rehearsal", action: "查看预演记录" },
+        { label: "团队分工与沟通节奏已落实", pendingLabel: "团队分工或沟通节奏待补充", ok: !missing.length, help: "第 10 项还需" + missing.join("、") + "。", target: "opening-workspace", section: "team", action: project.can_submit ? "补充团队分工" : "查看团队分工" },
         review,
       ];
     }
     case "midterm":
       return [
-        { label: "导师已发布中期检查要求", ok: !!midterm?.published_at, optional: true },
+        { label: "导师已发布中期检查要求", pendingLabel: "导师尚未发布中期检查要求", ok: !!midterm?.published_at, optional: true },
         submission,
         review,
       ];

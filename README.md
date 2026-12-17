@@ -9,6 +9,8 @@ npm install
 npm run dev        # http://127.0.0.1:4173
 ```
 
+大创人工验收请用 `npm run demo:innovation` 在本机 4186 端口启动独立演示。按[大创五阶段验收清单](docs/innovation-acceptance.md)切换师生、下载样例、退回重交并结项。已有服务运行时直接打开[大创管理](http://127.0.0.1:4186/#/mentor/projects)即可。
+
 生产构建与预览：
 
 ```bash
@@ -75,6 +77,7 @@ docs/backend-integration.md  # 接口分界与接入步骤
 # 或命令行（须在项目目录内）：
 npm run full-check   # 一键全检：lint + build + qa + matrix + audit
 npm run lint         # ESLint 语法/规范（eslint-plugin-vue）
+npm run qa:manual    # 演示模式构建后，从真实登录入口按人工验收清单走到归档
 npm run qa           # 88 项功能断言（三端登录/核心交互/红线词/溢出/控制台）
 npm run matrix       # 全角色矩阵：4 角色登录 × 每页 × 每按钮逐一验证（142 项）
 npm run audit        # 使用体验审计：死按钮/遮挡/裁切/坏图/坏链（43 路由）

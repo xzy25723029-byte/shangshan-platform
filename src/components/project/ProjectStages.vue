@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { innovationApi } from "../../api/innovation";
 import { useAuthStore } from "../../stores/auth";
+import { isArchived, phaseIndex } from "../../features/projects/lifecycle";
 import MilestoneTimeline from "./MilestoneTimeline.vue";
 import { ClipboardText, CalendarDots, CheckCircle, Plus, PencilSimple } from "@/icons";
 
@@ -12,6 +13,8 @@ const props = defineProps({
 });
 const emit = defineEmits(["changed"]);
 const call = innovationApi(useAuthStore().user);
+const editable = computed(() => props.project.can_manage && !isArchived(props.project));
+const midtermEnded = computed(() => isArchived(props.project) || phaseIndex(props.project.phase) > phaseIndex("midterm"));
 const midterm = computed(() => props.project.stages.find((stage) => stage.kind === "midterm"));
 const customMilestones = computed(() => props.project.stages.filter((item) => item.kind === "milestone"));
 const milestoneStatuses = { planned: "待开始", in_progress: "进行中", completed: "已完成" };
@@ -78,13 +81,14 @@ async function saveStage(event) {
       </div>
       <div class="innovation-actions">
         <span v-if="midterm" class="ic-badge" :class="statusBadge[midterm.status] || ''">{{ midtermStatuses[midterm.status] }}</span>
-        <button v-if="project.can_manage && !editing && !midterm?.has_requirements_submission" type="button" class="btn ghost small" @click="edit('midterm', midterm)">
+        <button v-if="editable && !midtermEnded && !editing && !midterm?.has_requirements_submission" type="button" class="btn ghost small" @click="edit('midterm', midterm)">
           <PencilSimple :size="14" />{{ midterm ? "编辑中期要求" : "配置中期要求" }}
         </button>
       </div>
     </header>
 
-    <p v-if="!midterm" class="ic-empty">中期检查要求待导师确认。{{ project.can_manage ? "点击右上角「配置中期要求」发布材料清单与评审要点。" : "未发布清单前，也可直接上传阶段材料供导师审阅。" }}</p>
+    <p v-if="!midterm && midtermEnded" class="ic-empty">中期检查已结束，未单独设置材料清单。可在阶段材料中查阅历史版本。</p>
+    <p v-else-if="!midterm" class="ic-empty">中期检查要求待导师确认。{{ editable ? "点击右上角「配置中期要求」发布材料清单与评审要点。" : "进入中期检查后，即使尚未发布清单，也可上传阶段材料供导师审阅。" }}</p>
     <template v-else>
       <dl class="innovation-facts midterm-facts">
         <div><dt>截止日期</dt><dd>{{ midterm.due_date || "待确认" }}<span v-if="midterm.overdue" class="overdue"> · 已过截止日</span></dd></div>
@@ -106,7 +110,7 @@ async function saveStage(event) {
       </div>
     </template>
 
-    <form v-if="editing === 'midterm'" class="innovation-form midterm-form" aria-label="配置中期要求" @submit.prevent="saveStage">
+    <form v-if="editable && !midtermEnded && editing === 'midterm'" class="innovation-form midterm-form" aria-label="配置中期要求" @submit.prevent="saveStage">
       <fieldset :disabled="saving">
         <div class="innovation-fields">
           <label>中期截止日期 <input v-model="form.due_date" type="date" /></label>
@@ -125,23 +129,23 @@ async function saveStage(event) {
     <p v-if="actionError && editing !== 'milestone'" class="ic-alert" role="alert">{{ actionError }}</p>
   </section>
 
-  <section v-if="showMilestones && (project.can_manage || timeline.length)" aria-label="课题里程碑" class="card innovation-card">
+  <section v-if="showMilestones && (editable || timeline.length)" aria-label="课题里程碑" class="card innovation-card">
     <header class="ic-section-head">
       <div>
         <h2><CalendarDots :size="18" />阶段细分节点</h2>
         <p>除「立项—开题—中期—结题—成果沉淀」主流程外，可补充课题内部的实验、调研或汇报节点。</p>
       </div>
-      <button v-if="project.can_manage && !editing" type="button" class="btn ghost small" @click="edit('milestone')"><Plus :size="14" />添加里程碑</button>
+      <button v-if="editable && !editing" type="button" class="btn ghost small" @click="edit('milestone')"><Plus :size="14" />添加里程碑</button>
     </header>
     <MilestoneTimeline v-if="timeline.length" :items="timeline" />
     <p v-else class="ic-empty">暂未添加自定义节点。</p>
     <ul v-if="customMilestones.length" class="innovation-list">
       <li v-for="stage in customMilestones" :key="stage.id">
         <span><b>{{ stage.name }}</b> · {{ milestoneStatuses[stage.status] }}<template v-if="stage.due_date"> · 截止 {{ stage.due_date }}</template></span>
-        <button v-if="project.can_manage && !editing" type="button" class="text-link" :aria-label="`编辑里程碑：${stage.name}`" @click="edit('milestone', stage)">编辑</button>
+        <button v-if="editable && !editing" type="button" class="text-link" :aria-label="`编辑里程碑：${stage.name}`" @click="edit('milestone', stage)">编辑</button>
       </li>
     </ul>
-    <form v-if="editing === 'milestone'" class="innovation-form" aria-label="编辑里程碑" @submit.prevent="saveStage">
+    <form v-if="editable && editing === 'milestone'" class="innovation-form" aria-label="编辑里程碑" @submit.prevent="saveStage">
       <fieldset :disabled="saving">
         <div class="innovation-fields">
           <label>阶段名称 <input v-model.trim="form.name" required maxlength="120" /></label>

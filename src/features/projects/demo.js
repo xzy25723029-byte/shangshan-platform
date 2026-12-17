@@ -1,6 +1,6 @@
 import { read, transaction } from "./demo-db";
 import { projectDirectory } from "./demo-directory";
-import { PHASES, CLOSED, ABSTRACT_LIMIT, nextPhase, emptyOpening, OPENING_TEXT_FIELDS, RESOURCE_KINDS, ACHIEVEMENT_KINDS, DISCUSSION_KINDS } from "./lifecycle";
+import { PHASES, CLOSED, ABSTRACT_LIMIT, isArchived, nextPhase, emptyOpening, openingTeam, OPENING_SECTIONS, OPENING_TEXT_FIELDS, RESOURCE_KINDS, ACHIEVEMENT_KINDS, DISCUSSION_KINDS } from "./lifecycle";
 
 export function isMember(project, user) {
   return user?.role === "student" && project?.members.some(person => person.id === user.id);
@@ -50,7 +50,22 @@ function cleanAssignees(project) {
 }
 function lifecycleDefaults() {
   return { phase: "initiation", phase_dates: {}, phase_log: [], phase_request: null, invitations: [],
-    recorder_id: null, rhythm: "", opening: emptyOpening(), discussions: [], achievements: [] };
+    recorder_id: null, rhythm: "", opening: emptyOpening(), opening_suggestions: [], discussions: [], achievements: [] };
+}
+
+function applyOpeningTeam(project, team, expected) {
+  const current = openingTeam(project);
+  const ids = Object.keys(current.duties);
+  const matches = duties => duties && Object.keys(duties).length === ids.length && ids.every(id => typeof duties[id] === "string");
+  ensure(expected?.recorder_id === current.recorder_id && expected.rhythm === current.rhythm &&
+    matches(expected.duties) && ids.every(id => expected.duties[id] === current.duties[id]),
+  "团队成员或分工已变化，请核对最新内容后再保存。");
+  ensure(matches(team?.duties) && typeof team.rhythm === "string" && typeof team.recorder_id === "string" &&
+    Object.keys(team).length === 3, "请核对成员和分工。");
+  ensure(!team.recorder_id || ids.includes(team.recorder_id), "记录人必须是课题成员。");
+  project.recorder_id = team.recorder_id || null;
+  project.rhythm = text(team.rhythm, 500);
+  for (const member of project.members) member.duty = text(team.duties[member.id], 200);
 }
 async function latestSubmissions(index, projectId) {
   const rows = await read(index.getAll(window.IDBKeyRange.bound([projectId], [projectId, []])));
@@ -143,6 +158,7 @@ export async function demoWorkflow(user, operation, payload) {
       const invite = project?.invitations?.find(i => i.id === payload.id);
       ensure(invite && invite.student_id === user.id && user.role === "student", "邀请不存在或已失效。");
       ensure(invite.status === "pending", "该邀请已处理。");
+      ensure(!isArchived(project), "课题已结项归档，不能再加入。");
       Object.assign(invite, { status: payload.accept ? "accepted" : "declined", responded_at: now() });
       if (payload.accept && !project.members.some(m => m.id === user.id)) {
         const student = person(directory, user.id, "student");
@@ -190,6 +206,7 @@ export async function demoWorkflow(user, operation, payload) {
       };
     }
 
+    ensure(!isArchived(project), "课题已结项归档，不能再修改。");
     const result = run();
     store.put(project);
     return result;
@@ -198,7 +215,6 @@ export async function demoWorkflow(user, operation, payload) {
       switch (operation) {
         case "save_abstract": {
           ensure(manages || (member && project.owner_id === user.id), "仅学生负责人和指导导师可编辑课题摘要。");
-          ensure(project.phase !== CLOSED && project.status !== "archived", "课题已结项或归档，无法修改摘要。");
           ensure(typeof payload.abstract === "string" && payload.abstract.trim(), "请填写课题摘要。");
           const abstract = text(payload.abstract, ABSTRACT_LIMIT);
           if (payload.expected_abstract !== (project.abstract ?? "")) {
@@ -247,16 +263,23 @@ export async function demoWorkflow(user, operation, payload) {
         }
         case "save_team": {
           ensure(manages || (member && project.owner_id === user.id), "只有导师或学生负责人可以调整分工。");
+          const rolesOnly = project.phase === "opening";
+          ensure(!payload.roles_only || rolesOnly, "课题阶段已变化，请刷新。");
+          if (rolesOnly) {
+            ensure(!("recorder_id" in payload || "rhythm" in payload || payload.members?.some(m => "duty" in m)),
+              "开题期间请由课题组学生在开题工作区填写分工。");
+          }
           const ownerId = manages && payload.owner_id ? payload.owner_id : project.owner_id;
           ensure(!ownerId || project.members.some(m => m.id === ownerId), "负责人必须是课题成员。");
           const updates = new Map((payload.members || []).map(m => [m.id, m]));
           project.members = project.members.map(m => {
             const next = updates.get(m.id) || m;
             const role = m.id === ownerId ? "负责人" : text(next.role, 30) || "成员";
-            return { ...m, role: role === "负责人" && m.id !== ownerId ? "成员" : role, duty: text(next.duty, 200) };
+            return { ...m, role: role === "负责人" && m.id !== ownerId ? "成员" : role, duty: rolesOnly ? m.duty : text(next.duty, 200) };
           });
           const owner = project.members.find(m => m.id === ownerId);
           Object.assign(project, { owner_id: owner?.id || null, owner_name: owner?.name || "" });
+          if (rolesOnly) return { id: project.id };
           ensure(!payload.recorder_id || project.members.some(m => m.id === payload.recorder_id), "记录人必须是课题成员。");
           project.recorder_id = payload.recorder_id || null;
           project.rhythm = text(payload.rhythm, 500);
@@ -264,8 +287,10 @@ export async function demoWorkflow(user, operation, payload) {
         }
         /* ---------- 开题工作区 ---------- */
         case "save_opening": {
-          ensure(manages || member, "只有课题成员可以编辑开题方案。");
+          ensure(member, "只有课题组学生可以编辑开题方案。");
+          ensure(project.phase === "opening", "仅在开题阶段可以修改开题方案。");
           ensure(payload.revision === project.opening.revision, "开题方案已被其他成员更新，请刷新后再保存。");
+          if ("team" in payload) applyOpeningTeam(project, payload.team, payload.expected_team);
           const next = { ...project.opening };
           for (const key of Object.keys(OPENING_TEXT_FIELDS)) if (key in payload) next[key] = text(payload[key], 5000);
           if (payload.schedule) next.schedule = rows(payload.schedule, 40, r => (r.task?.trim() || r.period?.trim())
@@ -279,6 +304,22 @@ export async function demoWorkflow(user, operation, payload) {
           if ("defense_date" in payload) next.defense_date = payload.defense_date || "";
           project.opening = { ...next, revision: project.opening.revision + 1, updated_at: now(), updated_by_name: user.name };
           return { id: project.id, revision: project.opening.revision };
+        }
+        case "add_opening_suggestion": {
+          ensure(decides, "只有本课题指导导师可以添加修改建议。");
+          ensure(project.phase === "opening", "仅在开题阶段可以添加修改建议。");
+          if (payload.revision !== project.opening.revision) {
+            throw Object.assign(new Error("开题方案已更新，请核对最新内容后再发建议。"), { code: "40001" });
+          }
+          const section = OPENING_SECTIONS.find(s => s.key === payload.section);
+          const field = payload.field || "";
+          ensure(section && (!field || section.fields?.includes(field)), "请选择有效的开题栏目。");
+          const content = text(payload.content, 2000);
+          ensure(content && typeof payload.content === "string", "请填写修改建议。");
+          const suggestion = { id: uid(), section: section.key, field, content, revision: project.opening.revision,
+            author_id: user.id, author_name: user.name, at: now() };
+          project.opening_suggestions.unshift(suggestion);
+          return { id: suggestion.id };
         }
         case "post_discussion": {
           ensure(manages || member || decides, "只有课题成员和导师可以发言。");
@@ -406,7 +447,7 @@ export async function demoWorkflow(user, operation, payload) {
 }
 
 export function assertStageOpen(project, stage) {
-  if (project?.phase === CLOSED) {
+  if (project && isArchived(project)) {
     throw new Error("课题已结项归档，不再接收新的材料提交。");
   }
   if (project?.phase !== stage || !PHASES.some(p => p.stage && p.stage === stage)) {

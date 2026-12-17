@@ -143,7 +143,7 @@ function sendQuick(q) {
           :placeholder="thinking ? '模型思考中…' : '输入你的问题…'"
           @keyup.enter="send()"
         />
-        <button @click="send()" aria-label="发送" :disabled="thinking"><PaperPlaneRight :size="18" /></button>
+        <button @click="send()" aria-label="发送" :disabled="thinking || !input.trim()"><PaperPlaneRight :size="18" /></button>
       </footer>
 
       <p v-if="!activeModel" class="ai-key-note">
