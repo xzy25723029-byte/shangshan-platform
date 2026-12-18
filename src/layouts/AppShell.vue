@@ -23,7 +23,7 @@ const nav = computed(() => {
 });
 
 function refreshAccounts() {
-  if (auth.isMentor) registrations.refresh(!!route.meta.directory);
+  if (auth.isMentor) registrations.refresh(route.meta.directory ? "directory" : route.path === "/mentor/week" ? "home" : "count");
 }
 
 async function syncAccounts(event) {

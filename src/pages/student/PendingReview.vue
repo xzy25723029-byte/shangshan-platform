@@ -1,8 +1,8 @@
 <script setup>
-import { computed } from "vue";
+import { computed, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { useAuthStore } from "../../stores/auth";
-import { useMock } from "../../api";
+import { api, useMock } from "../../api";
 import { demoAccounts } from "../../api/mock";
 import { Clock, SignOut } from "@/icons";
 
@@ -11,6 +11,11 @@ const router = useRouter();
 const refresh = () => window.location.reload();
 const demoReviewer = computed(() => demoAccounts.find(account => account.role === "mentor" && account.id === auth.user?.mentorId)
   ?? demoAccounts.find(account => account.canManagePlatform));
+
+// 首次注册、邮件确认回跳和再次登录都能到达这里。服务端按申请去重。
+onMounted(() => {
+  if (!useMock && auth.isPending()) api.notifyRegistration();
+});
 
 async function logout() {
   await auth.logout();
@@ -22,23 +27,23 @@ async function logout() {
   <div class="pending-page">
     <div class="card pending-card">
       <span class="pending-icon"><Clock :size="34" /></span>
-      <h1>注册已提交，等待审核</h1>
+      <h1>{{ auth.isMentor ? "等待平台负责人审核" : "注册已提交，等待审核" }}</h1>
       <p class="pending-mail">{{ auth.isMentor ? "导师" : "学生" }}账号 · <b>{{ auth.user?.email }}</b></p>
       <p class="pending-desc">
-        <template v-if="auth.isMentor">你的导师申请已提交给拥有平台管理权限的导师。</template>
+        <template v-if="auth.isMentor">导师申请已提交。</template>
         <template v-else-if="auth.user?.mentorId">申请已提交给指导导师{{ auth.user.mentorName || "" }}。</template>
         <template v-else>你的申请尚未指定指导导师，请联系平台负责人分配或审核。</template>
         审核通过后，刷新本页即可进入{{ auth.isMentor ? "导师工作台" : "学习平台" }}。
       </p>
       <div class="pending-steps">
-        <span>① 提交注册</span><i></i><span>② 导师审核</span><i></i><span>③ 登录进入</span>
+        <span>① 提交注册</span><i></i><span>② {{ auth.isMentor ? "负责人" : "导师" }}审核</span><i></i><span>③ 登录进入</span>
       </div>
       <div class="pending-actions">
         <button class="btn" @click="refresh">刷新审核状态</button>
         <button class="btn ghost" @click="logout"><SignOut :size="15" />退出登录</button>
       </div>
       <p v-if="useMock && demoReviewer" class="demo-hint">
-        本地测试时，可退出登录，在「测试模式」选择{{ demoReviewer.name }}，进入「注册审核」处理申请。
+        本地测试时，可退出登录，在「测试模式」选择{{ demoReviewer.name }}，直接在工作台审核申请。
       </p>
     </div>
   </div>

@@ -293,7 +293,7 @@ async function formalSubmit() {
             <input v-model="emailPassword" type="password" :autocomplete="formalTab === 'register' ? 'new-password' : 'current-password'" minlength="6" required placeholder="至少 6 位" :disabled="submitting" />
           </label>
           <p v-if="formalTab === 'register'" class="review-hint">
-            {{ accountType === "mentor" ? "拥有平台管理权限的导师将审核你的申请。" : "注册申请将交给你选择的指导导师审核。" }}
+            {{ accountType === "mentor" ? "提交后，等待平台负责人审核。" : "注册申请将交给你选择的指导导师审核。" }}
           </p>
           <div v-if="confirmationEmail" class="confirmation" role="status">
             请查收发往 <b>{{ confirmationEmail }}</b> 的确认邮件，验证邮箱后登录查看审核状态。已有账号可直接登录。

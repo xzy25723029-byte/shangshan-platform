@@ -81,12 +81,16 @@ try {
     }
   }
   async function approveAccounts(names) {
-    await page.locator("nav").getByRole("link", { name: /注册审核/ }).click();
-    for (const name of names) {
-      const row = page.getByRole("row").filter({ hasText: email(name) });
-      await btn(row, "通过").click();
-      await row.waitFor({ state: "detached" });
+    const inbox = region("待我审核");
+    const application = name => inbox.getByRole("row").filter({ hasText: email(name) });
+    if (names.length === 1) {
+      await btn(application(names[0]), "通过").click();
+    } else {
+      for (const name of names) await application(name).getByRole("checkbox").check();
+      await btn(inbox, "批量通过").click();
+      await btn(page.getByRole("dialog", { name: "确认批量通过 " + names.length + " 人" }), "确认通过").click();
     }
+    await inbox.getByText("暂无需要你审核的申请").waitFor();
   }
   const nextActor = async (name, enter = true) => {
     if (registered) {

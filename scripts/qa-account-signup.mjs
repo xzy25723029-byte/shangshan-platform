@@ -17,7 +17,7 @@ const server = await createServer({
   logLevel: "error",
 });
 
-async function checkSignup(browser, origin, role) {
+async function checkSignup(browser, origin, role, confirmEmail = false) {
   const mentor = role === "mentor";
   const name = mentor ? "测试导师" : "测试学生";
   const advisor = { id: randomUUID(), real_name: "测试指导教师" };
@@ -35,7 +35,7 @@ async function checkSignup(browser, origin, role) {
   });
   const errors = [];
   const signups = [];
-  const failures = mentor ? [] : [
+  const failures = !confirmEmail ? [] : [
     { status: 500, message: "Database error saving new user", expected: /建档|数据库/ },
     { status: 422, code: "email_address_not_authorized", message: "Mail delivery blocked", expected: /邮件服务|发信/ },
     { status: 429, message: "Too many requests", expected: /上限|频繁|稍后/ },
@@ -45,6 +45,12 @@ async function checkSignup(browser, origin, role) {
   let profileReads = 0;
   let mentorReads = 0;
   let pendingReads = 0;
+  let notices = 0;
+  let decisions = 0;
+  const applicant = {
+    id: randomUUID(), username: "applicant@example.invalid", role: "student", real_name: "工作台申请人",
+    status: "pending", mentor_id: user.id, created_at: new Date().toISOString(),
+  };
   await context.route("**/*", route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -65,8 +71,7 @@ async function checkSignup(browser, origin, role) {
       signups.push({ email, data });
       const failure = failures[signups.length - 1];
       if (failure) return route.fulfill({ status: failure.status, json: { message: failure.message, error_code: failure.code } });
-      // 学生需完成邮箱确认，导师模拟即时取得会话的环境。
-      return route.fulfill({ json: mentor ? session : user });
+      return route.fulfill({ json: confirmEmail ? user : session });
     }
     if (url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type") === "password") {
       logins++;
@@ -81,6 +86,15 @@ async function checkSignup(browser, origin, role) {
       return route.fulfill({ json: {} });
     }
     if (url.pathname === "/auth/v1/user" && request.method() === "GET") return route.fulfill({ json: user });
+    if (url.pathname === "/functions/v1/innovation-notify" && request.method() === "POST") {
+      const body = request.postDataJSON();
+      if (JSON.stringify(body) !== '{"event":"registration"}' || profile.status !== "pending") {
+        errors.push("注册提醒不应携带身份、收件人等数据或在已通过后发送");
+      }
+      notices++;
+      // 通知服务故障不能影响注册成功和等待人工审核。
+      return route.fulfill({ status: 503, json: { error: "test unavailable" } });
+    }
     // 腾讯云工作台在导师获批后独立读取本周统计，未获批时不得读取教学数据。
     if (mentor && profile.status === "approved" && /^\/rest\/v1\/(submissions|thought_notes|mentor_skill_grants)$/.test(url.pathname)) {
       const selection = url.searchParams.get("select");
@@ -98,7 +112,26 @@ async function checkSignup(browser, origin, role) {
         errors.push("工作台审核计数过滤条件错误");
       }
       pendingReads++;
-      return route.fulfill({ headers: { "Content-Range": "*/1" } });
+      return route.fulfill({ headers: { "Content-Range": decisions ? "*/0" : "*/1" } });
+    }
+    if (url.pathname === "/rest/v1/profiles" && request.method() === "GET" && url.searchParams.has("or")) {
+      const query = url.searchParams;
+      if (!mentor || profile.status !== "approved" || query.get("status") !== "eq.pending"
+          || !query.get("or").includes("mentor_id.eq." + user.id)
+          || query.get("select") !== "id,username,real_name,role,status,created_at,mentor_id") {
+        errors.push("首页预加载了错误范围的账号信息");
+      }
+      return route.fulfill({ json: decisions ? [] : [applicant] });
+    }
+    if (url.pathname === "/rest/v1/rpc/review_registration_requests" && request.method() === "POST") {
+      const body = request.postDataJSON();
+      if (profile.status !== "approved" || body.p_reviewer !== user.id || body.p_action !== "approve"
+          || body.p_applications?.length !== 1 || body.p_applications[0].id !== applicant.id
+          || body.p_applications[0].mentor_id !== user.id || body.p_applications[0].email !== applicant.username) {
+        errors.push("审核未绑定原始申请或当前登录身份");
+      }
+      decisions++;
+      return route.fulfill({ json: [applicant.id] });
     }
     if (url.pathname === "/rest/v1/profiles" && request.method() === "GET") {
       if (url.searchParams.get("id") !== "eq." + user.id) errors.push("读取了其他用户的档案");
@@ -157,7 +190,7 @@ async function checkSignup(browser, origin, role) {
     }
     await form.locator('input[type="password"]').fill(password);
     await submit.click();
-    if (!mentor) {
+    if (confirmEmail) {
       const confirmation = page.getByRole("status");
       await confirmation.waitFor();
       assert.match(await confirmation.innerText(), /邮箱|邮件/);
@@ -184,7 +217,7 @@ async function checkSignup(browser, origin, role) {
     const pending = origin + "/#/student/pending";
     await page.waitForURL(pending);
     await page.getByRole("heading", { name: /审核/ }).waitFor();
-    assert.equal(logins, mentor ? 0 : 2);
+    assert.equal(logins, confirmEmail ? 2 : 0);
     assert.equal(signups.length, failures.length + 1);
     for (const signup of signups) {
       const data = { real_name: name, account_type: role };
@@ -200,17 +233,24 @@ async function checkSignup(browser, origin, role) {
     await page.waitForURL(pending);
     await page.getByRole("heading", { name: /审核/ }).waitFor();
     assert.equal(pendingReads, 0);
+    assert.ok(notices >= 1);
     if (mentor) {
-      // 模拟另一台设备完成审核。手机导师工作台应只读审核数量，不预加载学生档案。
+      // 模拟另一台设备完成审核。手机导师工作台仅加载待处理行，不能预加载完整目录。
       profile.status = "approved";
       await page.getByRole("button", { name: "刷新审核状态" }).click();
       await page.waitForURL("**/#/mentor/week");
-      await page.getByRole("link", { name: /1\s*条注册申请待审核/ }).waitFor();
+      const inbox = page.getByRole("region", { name: "待我审核" });
+      await inbox.getByText(applicant.real_name).waitFor();
       assert.ok(pendingReads >= 1);
       await page.getByRole("button", { name: "打开导航菜单" }).click();
       const nav = page.locator("nav");
       await nav.getByRole("link", { name: /注册审核/ }).filter({ hasText: "1" }).waitFor();
       assert.equal(await nav.getByRole("link", { name: /系统管理/ }).count(), 0);
+      await page.locator(".m-nav-mask").click();
+      await inbox.getByRole("button", { name: "通过", exact: true }).click();
+      await inbox.getByText("暂无需要你审核的申请").waitFor();
+      assert.equal(decisions, 1);
+      assert.equal(await nav.getByRole("link", { name: /注册审核/ }).getByText("1").count(), 0);
     }
     assert.deepEqual(errors, []);
   } finally {
@@ -225,7 +265,8 @@ try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   await checkSignup(browser, origin, "student");
   await checkSignup(browser, origin, "mentor");
-  console.log("PASS · 师生免邀请码注册、导师名单失败与重试、账号切换、建档和邮件错误、限流、重发确认邮件、待审路由与刷新");
+  await checkSignup(browser, origin, "student", true);
+  console.log("PASS · 师生免邀请码、免邮件确认待审、提醒失败不阻塞、审核前访问拦截、手机工作台审批及邮件确认兼容");
 } finally {
   await browser?.close();
   await server.close();

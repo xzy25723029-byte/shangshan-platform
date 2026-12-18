@@ -55,7 +55,7 @@ async function enterAccount(page, account, register) {
     const advisor = fields.getByRole("combobox", { name: /指导导师/ });
     if (account.mentorId) {
       await advisor.selectOption(account.mentorId);
-      assert.match(await advisor.locator("option:checked").innerText(), /张涛/);
+      assert.match(await advisor.locator("option:checked").innerText(), account.mentorId === "u4" ? /王晓林/ : /张涛/);
     } else {
       assert.equal(await advisor.count(), 0);
     }
@@ -104,6 +104,102 @@ async function checkHome(page, account) {
   const profile = page.locator("button.profile");
   assert.equal(await profile.locator("strong").innerText(), account.name);
   assert.ok((await profile.innerText()).includes(account.role + " · " + account.email.split("@")[0]));
+}
+
+async function checkInbox(browser, origin) {
+  const page = await newSession(browser, origin);
+  const inbox = page.getByRole("region", { name: "待我审核" });
+  const selectAll = inbox.getByRole("checkbox", { name: "全选本页申请" });
+  const wecom = page.getByRole("dialog", { name: "企业微信提醒" });
+  const applicants = Array.from({ length: 6 }, (_, i) => ({
+    role: "导师", name: "测试导师" + (i + 1), email: "check" + (i + 1) + "@example.invalid",
+  }));
+  const own = { role: "学生", name: "本人学生", email: "mine@example.invalid", mentorId: "u4" };
+  const row = account => page.getByRole("row").filter({ hasText: account.email });
+  await openWorkspace(page, "王晓林", true);
+  await button(page, "企业微信提醒设置").click();
+  await button(wecom, "获取验证码").click();
+  await button(wecom, "填入验证码").click();
+  await button(wecom, "绑定并开启提醒").click();
+  await wecom.getByText("已绑定账号").waitFor();
+  await page.keyboard.press("Escape");
+  await wecom.waitFor({ state: "hidden" });
+  await logout(page);
+
+  for (const account of [...applicants, own, student]) {
+    await enterAccount(page, account, true);
+    if (account.role === "导师") {
+      await page.getByRole("heading", { name: "等待平台负责人审核" }).waitFor();
+      assert.doesNotMatch(await page.locator("body").innerText(), /拥有平台管理权限/);
+    }
+    await button(page, "退出登录").click();
+  }
+  await openWorkspace(page, "王晓林", true);
+  await reviewBadge(page, 8);
+  await row(applicants[0]).waitFor();
+  assert.equal(await inbox.locator("tbody tr").count(), 5);
+  assert.equal(await row(student).count(), 0);
+  await selectAll.check();
+  await button(inbox, "下一页申请").click();
+  await inbox.getByText(own.email).waitFor();
+  assert.equal(await button(inbox, "批量通过").count(), 0);
+  assert.equal(await row(student).count(), 0);
+  await button(inbox, "上一页申请").click();
+  await button(row(applicants[0]), "通过").click();
+  await row(applicants[0]).waitFor({ state: "detached" });
+  await reviewBadge(page, 7);
+
+  for (const user of applicants.slice(1, 3)) await row(user).getByRole("checkbox").check();
+  await button(inbox, "批量拒绝").click();
+  const dialog = page.getByRole("dialog", { name: /确认批量拒绝 2 人/ });
+  await dialog.getByText(applicants[1].email).waitFor();
+  assert.equal(await dialog.getByText(applicants[3].email).count(), 0);
+  await button(dialog, "取消").click();
+  await dialog.waitFor({ state: "hidden" });
+  await reviewBadge(page, 7);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await button(inbox, "批量拒绝").click();
+  await button(dialog, "确认拒绝").click();
+  await dialog.waitFor({ state: "hidden" });
+  await row(applicants[1]).waitFor({ state: "detached" });
+  await inbox.getByText(own.email).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  await page.setViewportSize({ width: 1300, height: 880 });
+  await reviewBadge(page, 5);
+
+  await button(page, "企业微信提醒设置").click();
+  const messages = wecom.locator("article");
+  await messages.first().waitFor();
+  assert.equal(await messages.filter({ hasText: "学生注册申请" }).count(), 1);
+  assert.doesNotMatch(await wecom.innerText(), /@example\.invalid/);
+  await messages.filter({ hasText: "学生注册申请" }).getByRole("link", { name: "查看申请" }).click();
+  await row(own).waitFor();
+  assert.equal(await row(student).count(), 0);
+  await button(page, "显示所有待审核申请").click();
+  const field = page.getByRole("searchbox", { name: "搜索账号" });
+  await row(student).getByRole("checkbox").check();
+  await field.fill("测试导师");
+  await row(student).waitFor({ state: "detached" });
+  assert.equal(await button(page, "批量通过").count(), 0);
+  await page.getByRole("checkbox", { name: "全选本页申请" }).check();
+  await button(page, "批量通过").click();
+  await button(page.getByRole("dialog", { name: "确认批量通过 3 人" }), "确认通过").click();
+  await reviewBadge(page, 2);
+  await field.fill("");
+  await button(page, "全部申请").click();
+  for (const item of applicants) {
+    await row(item).getByText(applicants.slice(1, 3).includes(item) ? "已拒绝" : "已通过", { exact: true }).waitFor();
+  }
+  await row(student).getByText("待审核").waitFor();
+  await logout(page);
+  await openWorkspace(page, "张涛", false);
+  await reviewBadge(page, 1);
+  await inbox.getByText(student.email).waitFor();
+  assert.equal(await inbox.locator("tbody tr").count(), 1);
+  await button(row(student), "拒绝").click();
+  await inbox.getByText("暂无需要你审核的申请").waitFor();
+  await page.context().close();
+  console.log("PASS · 工作台分流、个人审批、跨页与筛选清空选择、移动端批量拒绝、取消、批量通过、模拟企业微信定向提醒与审核链接");
 }
 
 let browser;
@@ -218,6 +314,7 @@ try {
   await enterAccount(learner, rejected, false);
   await form(learner).getByRole("alert").filter({ hasText: /未通过/ }).waitFor();
   assert.equal(new URL(learner.url()).hash, "#/login?mode=register");
+  await checkInbox(browser, origin);
   assert.deepEqual(errors, []);
   console.log("PASS · 学生选导师、平台管理导师调配与审核、所属学生隔离、审核徽标、工作台与系统权限、刷新登录和拒绝");
 } finally {

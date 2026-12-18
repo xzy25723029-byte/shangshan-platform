@@ -10,6 +10,8 @@ import { videoLibrary } from "../data/videos";
 import { projects, graduation } from "../data/projects";
 import { voices, members, alumni, reviewQueue, studentCognitiveProfiles } from "../data/community";
 import { cognitiveAxes } from "../data/chuxintang";
+import { notifyDemoRegistration } from "../features/wecom/demo";
+import { registrationDate } from "../features/registrations/applications";
 
 const delay = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 
@@ -161,10 +163,11 @@ export async function registerByEmail({ email, password, name, accountType, ment
       avatar: "avatar-user.png",
       mode: "formal",
       status: "pending",
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: registrationDate(new Date()),
     };
     users.push(user);
     writeFormalUsers(users);
+    notifyDemoRegistration(user, user.mentorId || registrationOwner(users));
     return publicProfile(user);
   });
 }
@@ -221,6 +224,11 @@ function canViewAccount(actor, user) {
   return actor?.canManagePlatform === true || (actor && user.role === "student" && user.mentorId === actor.id);
 }
 
+// 尚未初始化本机负责人时，沿用原有的王晓林演示入口。
+export function registrationOwner(users = readFormalUsers()) {
+  return users.find(user => user.isPlatformOwner)?.id ?? "u4";
+}
+
 export async function listFormalUsers() {
   await delay(300);
   const users = readFormalUsers();
@@ -242,6 +250,28 @@ export async function reviewUser(id, action) {
     u.status = action === "approve" ? "approved" : "rejected";
     writeFormalUsers(users);
     return { id: u.id, status: u.status };
+  });
+}
+
+export async function reviewRegistrations(reviewerId, applications, action) {
+  if (!["approve", "reject"].includes(action) || !applications.length || applications.length > 20) {
+    throw new Error("请核对审核操作和所选申请");
+  }
+  await delay(200);
+  return editAccounts(users => {
+    const actor = currentReviewer(users);
+    if (!actor || actor.id !== reviewerId) throw new Error("请使用原审核账号刷新后再试");
+    const changed = [];
+    for (const snapshot of applications) {
+      const user = users.find(u => u.id === snapshot.id);
+      if (!user || user.id === actor.id || user.status !== "pending" || !canViewAccount(actor, user)
+          || user.role !== snapshot.role || user.name !== snapshot.name || (user.email || "") !== snapshot.email
+          || (user.mentorId ?? null) !== snapshot.mentorId) continue;
+      user.status = action === "approve" ? "approved" : "rejected";
+      changed.push(user.id);
+    }
+    if (changed.length) writeFormalUsers(users);
+    return changed;
   });
 }
 

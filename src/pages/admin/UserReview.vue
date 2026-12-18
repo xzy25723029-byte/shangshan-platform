@@ -1,11 +1,12 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { api, useMock } from "../../api";
 import { useAuthStore } from "../../stores/auth";
 import { useRegistrationStore } from "../../stores/registrations";
 import PlatformAccess from "./PlatformAccess.vue";
+import RegistrationQueue from "../../features/registrations/RegistrationQueue.vue";
 import { ArrowsClockwise, Check, X, UsersThree, MagnifyingGlass } from "@/icons";
 
 const auth = useAuthStore();
@@ -24,12 +25,13 @@ const editing = ref("");
 const access = ref(null);
 const mentorId = ref("");
 const statusLabel = { pending: "待审核", approved: "已通过", rejected: "已拒绝" };
+watch([query, role, tab, focusId], () => { editing.value = ""; });
 
 const description = computed(() => {
   if (students.value) return "这里列出已通过审核、由你指导的学生。";
   if (system.value) return "查看全平台师生账号，分配或更换学生的指导导师。调整指导关系不改变现有课题的指导导师。";
   return auth.canManagePlatform
-    ? "核实学生和导师的注册申请。导师通过审核后可指导学生，不会自动获得平台管理权限。"
+    ? "这里可查看全平台申请。学生由各自的指导导师审核，导师通过后即可指导学生。"
     : "核实选择你作为指导导师的学生申请，通过后可在学生管理中查看。";
 });
 
@@ -92,9 +94,15 @@ async function update(action, message) {
   }
 }
 
-function review(u, action) {
-  if (canReview(u)) update(() => api.reviewUser(u.id, action),
-    "已" + (action === "approve" ? "通过" : "拒绝") + "「" + u.name + "」的注册申请");
+async function review(u, action) {
+  if (!canReview(u)) return;
+  try {
+    const changed = await directory.review([u], action);
+    if (!changed) return ElMessage.warning("申请已处理或信息有变，请核对最新列表。");
+    ElMessage.success("已" + (action === "approve" ? "通过" : "拒绝") + "「" + u.name + "」的注册申请");
+  } catch (error) {
+    ElMessage.error(error.message || "审核失败，请刷新重试。");
+  }
 }
 
 function assign(u) {
@@ -110,7 +118,7 @@ function assign(u) {
         <h1>{{ route.meta.title }}</h1>
         <p>{{ description }}</p>
       </div>
-      <button class="text-link" type="button" :disabled="busy || directory.loading" @click="refresh">
+      <button class="text-link" type="button" :disabled="busy || directory.loading || directory.reviewing" @click="refresh">
         <ArrowsClockwise :size="16" />刷新
       </button>
     </div>
@@ -144,8 +152,26 @@ function assign(u) {
       <p v-if="directory.error" class="empty" role="alert">{{ directory.error }}</p>
       <p v-else-if="!rows.length && directory.loading" class="empty" role="status">正在读取账号…</p>
       <p v-else-if="!rows.length" class="empty">
-        {{ query || role ? "未找到匹配的账号" : students ? "暂无已通过审核的学生" : reviewing && tab === "pending" ? "暂无待审核申请" : "暂无账号记录" }}
+        {{ query || role ? "未找到匹配的账号" : students ? "暂无已通过审核的学生" : focusId ? "该申请已处理或当前账号无权审核。" : reviewing && tab === "pending" ? "暂无待审核申请" : "暂无账号记录" }}
       </p>
+      <RegistrationQueue
+        v-else-if="reviewing && tab === 'pending'" :key="JSON.stringify([query, role, focusId])"
+        :rows="rows" :disabled="busy || !!editing"
+      >
+        <template #assign="{ row }">
+          <div v-if="canAssign(row)" class="actions">
+            <form v-if="editing === row.id" class="actions" @submit.prevent="assign(row)">
+              <select v-model="mentorId" required aria-label="指导导师" :disabled="busy">
+                <option disabled value="">请选择导师</option>
+                <option v-for="mentor in directory.approvedMentors" :key="mentor.id" :value="mentor.id">{{ mentor.name }}</option>
+              </select>
+              <button type="submit" :disabled="busy || !mentorId">保存</button>
+              <button type="button" :disabled="busy" @click="editing = ''">取消</button>
+            </form>
+            <button v-else :disabled="busy || directory.reviewing || !!editing" @click="editing = row.id; mentorId = ''">分配导师</button>
+          </div>
+        </template>
+      </RegistrationQueue>
       <table v-else>
         <thead>
           <tr>
@@ -182,8 +208,8 @@ function assign(u) {
               </form>
               <div v-else class="actions">
                 <template v-if="canReview(u)">
-                  <button class="positive" :disabled="busy" @click="review(u, 'approve')"><Check :size="14" />通过</button>
-                  <button class="negative" :disabled="busy" @click="review(u, 'reject')"><X :size="14" />拒绝</button>
+                  <button class="positive" :disabled="busy || directory.reviewing || directory.loading" @click="review(u, 'approve')"><Check :size="14" />通过</button>
+                  <button class="negative" :disabled="busy || directory.reviewing || directory.loading" @click="review(u, 'reject')"><X :size="14" />拒绝</button>
                 </template>
                 <button v-if="canChangeAccess(u)" :disabled="busy || directory.loading" @click="access.manage(u)">
                   {{ u.canManagePlatform ? "撤销管理权限" : "授予管理权限" }}

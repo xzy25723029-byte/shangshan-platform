@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onUnmounted, ref } from "vue";
-import { useMock } from "../../api";
+import { api, useMock } from "../../api";
 import { supabase } from "../../api/supabase";
 import { useAuthStore } from "../../stores/auth";
 import { WechatLogo, ArrowRight, CheckCircle } from "@/icons";
@@ -99,9 +99,10 @@ function verify() {
     <div class="content">
       <p class="intro">
         <strong>{{ auth.user.name }}</strong>，{{ auth.isMentor
-          ? "学生正式提交或重交阶段材料后，你会收到待审核提醒。"
+          ? "学生选择你作为指导导师并提交注册，或正式提交、重交阶段材料后，你会收到审核提醒。"
           : "指导导师通过或退回阶段材料后，你会收到审核结果提醒。" }}
-        点击消息可查看对应版本。
+        <template v-if="auth.isPlatformOwner || (useMock && auth.user.id === api.registrationOwner())">新导师申请也会提醒你。</template>
+        点击消息可查看详情。
       </p>
       <p v-if="useMock" class="hint">{{ settings?.bound ? "模拟消息仅保存在当前浏览器，不会发往企业微信。" : "本地模拟收发，请使用预填的演示账号。" }}</p>
       <p v-if="busy === 'status'" role="status">正在读取绑定状态…</p>
@@ -176,7 +177,7 @@ function verify() {
                   <time>{{ new Date(item.time).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) }}</time>
                 </div>
                 <p>{{ item.description }}</p>
-                <router-link v-if="item.to" class="text-link" :to="item.to" @click="open = false">查看材料<ArrowRight :size="14" /></router-link>
+                <router-link v-if="item.to" class="text-link" :to="item.to" @click="open = false">{{ item.registration ? "查看申请" : "查看材料" }}<ArrowRight :size="14" /></router-link>
               </article>
             </section>
           </template>
