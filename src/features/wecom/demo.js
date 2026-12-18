@@ -52,6 +52,24 @@ export function demoWecom(user, action, options) {
   };
 }
 
+// 仅在本机新申请保存成功时触发，不随待审页刷新重复发送。
+export function notifyDemoRegistration(applicant, reviewerId) {
+  try {
+    const accounts = load();
+    const reviewer = accounts[reviewerId];
+    if (!reviewer?.enabled || !reviewer.userid) return;
+    const role = applicant.role === "mentor" ? "导师" : "学生";
+    receive(reviewer, {
+      title: role + "注册申请", registration: true,
+      description: "有一条新的" + role + "申请，请登录平台核实身份和邮箱后审核。",
+      to: "/mentor/registrations?id=" + encodeURIComponent(applicant.id),
+    });
+    save(accounts);
+  } catch {
+    console.warn("本地注册提醒未能保存。");
+  }
+}
+
 // 只在 IndexedDB 事务提交成功后生成消息。演示存储故障不会改变提交或审核结果。
 export function notifyDemo(project, entry, event) {
   try {

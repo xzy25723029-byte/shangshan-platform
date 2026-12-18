@@ -26,10 +26,17 @@ const tables = {
   project_members: members.map(p => ({ student_id: p.profile_id, project_id: projectId })), audit_logs: audit,
 };
 const rpc = [];
+let registrationRecipient = null;
+let deliveredAttempt;
 const db = {
   auth: { getUser: async token => ({ data: { user: token === "session" ? { id: uid } : null } }) },
   rpc(name, args) {
     rpc.push({ name, ...args });
+    if (name === "registration_notice") {
+      assert.equal(args.p_applicant, uid);
+      if (args.p_delivered) deliveredAttempt = args.p_attempt;
+      return { data: args.p_delivered || deliveredAttempt ? null : registrationRecipient };
+    }
     return { data: { userid: "student", enabled: true, bound: true } };
   },
   from(table) {
@@ -63,7 +70,7 @@ async function handler(name, configured = true) {
   let serve;
   runInNewContext(outputFiles[0].text, {
     require: () => ({ serve: fn => { serve = fn; }, createClient: () => db }),
-    Deno: { env: { get: key => env[key] } }, Response, URLSearchParams, TextEncoder, crypto, AbortSignal,
+    Deno: { env: { get: key => env[key] } }, Response, URL, URLSearchParams, TextEncoder, crypto, AbortSignal,
     fetch: async (url, init) => {
       if (url.includes("/gettoken?")) return Response.json({ errcode: 0, access_token: "mock-token" });
       sent.push(JSON.parse(init.body));
@@ -127,4 +134,26 @@ assert.equal(sent.at(-1).touser, "student|other");
 assert.equal(sent.at(-1).textcard.url, "https://demo.invalid/#/student/project/" + projectId + "?stage=midterm&submission=" + submissionId);
 assert.equal(audit.length, 2);
 assert.equal(audit[1].detail.receivers, 1);
-console.log("PASS · 绑定验证码与会话、异常收件人、投递失败、审核提醒、部分送达和通知去重");
+// 申请人只能请求通知本人对应的审核人，不能指定收件人或读到其绑定、送达状态。
+const registration = { event: "registration", applicantId: mentor, role: "mentor", touser: "@all", url: "https://example.invalid" };
+const previous = sent.length;
+assert.equal((await notify(registration, "invalid")).status, 401);
+assert.deepEqual((await notify(registration)).body, { ok: true });
+assert.equal(sent.length, previous);
+registrationRecipient = { role: "student", userid: "selected_advisor" };
+delivery = { errcode: 500 };
+assert.deepEqual((await notify(registration)).body, { ok: true });
+assert.equal(deliveredAttempt, undefined);
+assert.equal(sent.at(-1).touser, "selected_advisor");
+assert.equal(sent.at(-1).textcard.title, "学生注册申请");
+assert.equal(sent.at(-1).textcard.url, "https://demo.invalid/#/mentor/registrations?id=" + uid);
+delivery = { errcode: 0 };
+registrationRecipient = { role: "mentor", userid: "platform_owner" };
+assert.deepEqual((await notify(registration)).body, { ok: true });
+assert.equal(sent.at(-1).touser, "platform_owner");
+assert.equal(sent.at(-1).textcard.title, "导师注册申请");
+assert.equal(rpc.at(-2).p_attempt, deliveredAttempt);
+assert.ok(deliveredAttempt);
+await notify(registration);
+assert.equal(sent.length, previous + 2);
+console.log("PASS · 绑定验证、阶段提醒、注册提醒的身份与收件人、异常投递、部分送达和去重");

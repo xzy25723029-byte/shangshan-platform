@@ -1,6 +1,6 @@
 // ============================================================
 // Edge Function · innovation-notify
-// 大创事件 → 企业微信自建应用消息（corpid + agentid + secret，定向发到人）
+// 大创事件、注册申请 → 企业微信自建应用消息（corpid + agentid + secret，定向发到人）
 //
 // 设计决策：
 //   · 触发方：前端在正式提交或写入审核结果成功后
@@ -58,6 +58,31 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+// 注册通知只使用从会话验证出的本人 ID，申请人看不到接收方的绑定或投递状态。
+async function notifyRegistration(applicant: string) {
+  const base = Deno.env.get("PLATFORM_BASE_URL");
+  if (!configured || !base) return;
+  const url = new URL(base);
+  if (url.protocol !== "https:" || url.search || url.hash || url.username || url.password) return;
+  const args = { p_applicant: applicant, p_attempt: crypto.randomUUID() };
+  const { data, error } = await supabase.rpc("registration_notice", { ...args, p_delivered: false });
+  if (error) throw new Error("登记注册提醒失败");
+  if (!isMemberId(data?.userid) || !["mentor", "student"].includes(data.role)) return;
+  const account = data.role === "mentor" ? "导师" : "学生";
+  url.hash = "/mentor/registrations?id=" + encodeURIComponent(applicant);
+  const accepted = await sendWecom([data.userid], {
+    msgtype: "textcard",
+    textcard: {
+      title: account + "注册申请",
+      description: "有一条新的" + account + "申请，请登录平台核实身份和邮箱后审核。",
+      url: url.href,
+    },
+  });
+  if (!accepted) throw new Error("企业微信未接收注册提醒");
+  const saved = await supabase.rpc("registration_notice", { ...args, p_delivered: true });
+  if (saved.error) throw new Error("记录注册提醒失败");
+}
+
 // 项目成员判定：project_members 中存在该学生
 // （负责人 / 导师已用 projects 行直接判定，这里不再重复查 projects）
 async function isProjectMember(projectId: string, userId: string): Promise<boolean> {
@@ -88,6 +113,11 @@ serve(async (req) => {
     // 参数校验（400）：四个字段全部必填，event / stageId 枚举，ID 必须合法 UUID
     const body = await req.json().catch(() => null);
     const event = typeof body?.event === "string" ? body.event : "";
+    if (event === "registration") {
+      // 只提供站内审核入口，通知中不包含姓名、邮箱或直接执行审批的操作。
+      await notifyRegistration(user.id).catch(() => console.warn("注册提醒未能完成"));
+      return json({ ok: true });
+    }
     const projectId = typeof body?.projectId === "string" ? body.projectId : "";
     const stageId = typeof body?.stageId === "string" ? body.stageId : "";
     const submissionId = typeof body?.submissionId === "string" ? body.submissionId : "";

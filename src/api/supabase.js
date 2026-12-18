@@ -2,6 +2,7 @@
 import { alumni } from "../data/community";
 import { cognitiveAxes, oathRules } from "../data/chuxintang";
 import { client, createProofClient, read, uid } from "./supabaseClient";
+import { registrationDate, registrationSnapshot } from "../features/registrations/applications";
 
 export { supabase } from "./supabaseClient";
 export * from "./supabaseMentor";
@@ -23,7 +24,7 @@ const toClientUser = (p) => ({
   avatar: p.avatar_url || "avatar-user.png",
   mode: "formal",
   status: p.status || "pending",
-  createdAt: p.created_at?.slice(0, 10) || "",
+  createdAt: registrationDate(p.created_at),
 });
 
 /* ---------- auth ---------- */
@@ -183,6 +184,40 @@ export async function countPendingRegistrations() {
     .in("role", ["student", "mentor"]).eq("status", "pending");
   if (error) throw error;
   return count;
+}
+
+// 仅加载工作台上本人需要处理的申请。负责人的全部可见账号仍由独立目录加载。
+export async function listPendingRegistrations(actorId) {
+  const result = [];
+  const size = 200;
+  while (true) {
+    const rows = await read(client().from("profiles")
+      .select("id, username, real_name, role, status, created_at, mentor_id")
+      .eq("status", "pending").in("role", ["student", "mentor"])
+      .or("role.eq.mentor,mentor_id.is.null,mentor_id.eq." + actorId)
+      .order("created_at", { ascending: true }).order("id")
+      .range(result.length, result.length + size - 1));
+    result.push(...rows.map(toClientUser));
+    if (rows.length < size) return result;
+  }
+}
+
+export async function reviewRegistrations(reviewerId, applications, action) {
+  const { data, error } = await client().rpc("review_registration_requests", {
+    p_reviewer: reviewerId, p_action: action,
+    p_applications: applications.map(registrationSnapshot),
+  });
+  if (error || !Array.isArray(data)) throw new Error("未能确认审核结果，请刷新后核对。");
+  return data;
+}
+
+export function notifyRegistration() {
+  // 通知失败不改变注册结果。收件人和申请身份均由服务端核实。
+  void client().functions.invoke("innovation-notify", {
+    body: { event: "registration" }, timeout: 24000,
+  }).then(({ error }) => {
+    if (error) console.warn("注册提醒暂不可用。");
+  }).catch(() => console.warn("注册提醒暂不可用。"));
 }
 
 export async function listFormalUsers() {

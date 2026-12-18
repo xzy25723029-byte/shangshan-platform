@@ -2,6 +2,7 @@
 import { ref, onMounted } from "vue";
 import { api } from "../../api";
 import { useRegistrationStore } from "../../stores/registrations";
+import RegistrationQueue from "../../features/registrations/RegistrationQueue.vue";
 import SectionTitle from "../../components/common/SectionTitle.vue";
 import { CalendarDots, ChalkboardTeacher, ShieldCheck, UsersThree } from "@/icons";
 
@@ -9,27 +10,29 @@ import { CalendarDots, ChalkboardTeacher, ShieldCheck, UsersThree } from "@/icon
 
 const registrations = useRegistrationStore();
 const status = ref(null);
+const statsError = ref(false);
 
 onMounted(async () => {
-  status.value = await api.getMentorWeekStatus();
+  try {
+    status.value = await api.getMentorWeekStatus();
+  } catch {
+    statsError.value = true;
+  }
 });
 </script>
 
 <template>
-  <div v-if="status" class="week-page">
+  <div class="week-page">
     <div class="page-banner">
       <div>
         <h1>导师工作台</h1>
-        <p>本周状态 · 教学安排与学生进展</p>
+        <p>注册申请 · 教学安排与学生进展</p>
       </div>
     </div>
 
-    <router-link v-if="registrations.pendingCount" class="card pending-link" to="/mentor/registrations">
-      <UsersThree :size="22" weight="duotone" />
-      <span>有 <b>{{ registrations.pendingCount }}</b> 条注册申请待审核</span>
-      <strong>前往审核 →</strong>
-    </router-link>
-    <div class="week-stats">
+    <RegistrationQueue home :rows="registrations.inbox" />
+    <p v-if="statsError" role="alert">本周教学统计暂时无法加载，请稍后刷新。</p>
+    <div v-if="status" class="week-stats">
       <div class="card week-stat">
         <ChalkboardTeacher :size="26" weight="duotone" />
         <div><span>待批阅</span><b>{{ status.pendingReviews }}</b><small>批阅工作台</small></div>
@@ -48,7 +51,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="week-layout">
+    <div v-if="status" class="week-layout">
       <div class="card week-schedule">
         <SectionTitle title="一周安排" note="只提醒，不催促" />
         <p v-if="!status.weekSummary.length">暂无安排</p>
@@ -82,9 +85,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.pending-link { display: flex; align-items: center; gap: 10px; color: var(--deep); text-decoration: none; padding: 16px 18px; margin-bottom: 14px; background: var(--teal-pale); border: 1px solid #c4e0df; font-size: 14px; }
-.pending-link strong { margin-left: auto; color: var(--teal); font-size: 13px; }
-.pending-link:hover { border-color: var(--teal); }
 .week-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
 .week-stat { padding: 16px; display: flex; align-items: center; gap: 14px; color: #168b96; }
 .week-stat span, .week-stat b, .week-stat small { display: block; }
@@ -107,6 +107,5 @@ onMounted(async () => {
   .week-layout { grid-template-columns: minmax(0, 1fr); }
   .week-stat { padding: 12px; gap: 8px; }
   .week-stat b { font-size: 22px; }
-  .pending-link { padding: 12px; gap: 6px; font-size: 13px; }
 }
 </style>

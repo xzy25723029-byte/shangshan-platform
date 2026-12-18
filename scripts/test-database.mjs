@@ -308,7 +308,7 @@ for (const mode of ["baseline", "upgrade", "fresh"]) {
       await db.exec(migrationSQL());
       await checkLatest(db);
       for (const name of ["account-signup", "innovation-management", "innovation-lifecycle", "opening-feedback", "wecom-binding", "platform-owner",
-        "project-abstract", "stage-upload", "platform-access"]) {
+        "project-abstract", "stage-upload", "platform-access", "registration-review"]) {
         await db.exec(readFileSync(new URL(`test-${name}.sql`, import.meta.url), "utf8"));
         console.log("通过", name);
       }

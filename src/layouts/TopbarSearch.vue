@@ -102,6 +102,13 @@ const resourceEntries = () => {
 
 <style scoped>
 .global-search input { min-width: 0; }
+@media (min-width: 901px) {
+  .topbar { gap: 16px; }
+  .global-search { min-width: 0; }
+  .top-actions { flex-shrink: 0; white-space: nowrap; }
+  .profile div { max-width: min(18vw, 200px); }
+  .profile strong, .profile span { overflow: hidden; text-overflow: ellipsis; }
+}
 .notice-menu { min-width: 240px; }
 .mode-tag {
   display: inline-block;
